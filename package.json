@@ -46,6 +46,7 @@
     "diagnosa:stok-negatif": "tsx scripts/diagnosa-stok-negatif.ts",
     "diagnosa:single-pack-alur": "tsx scripts/diagnosa-single-pack-alur.ts",
     "koreksi:single-pack-saldo": "tsx scripts/koreksi-single-pack-saldo.ts",
+    "koreksi:single-pack-opname": "tsx scripts/koreksi-single-pack-opname.ts",
     "koreksi:utang-awal": "tsx scripts/koreksi-utang-awal.ts",
     "cek:saldo-utang": "tsx scripts/cek-saldo-utang.ts",
     "koreksi:saldo-utang": "tsx scripts/koreksi-saldo-utang.ts",
