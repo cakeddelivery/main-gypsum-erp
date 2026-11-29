@@ -46,7 +46,8 @@ export async function planUtangAwal(db: Db): Promise<UtangAwalPlan> {
     if (!l.length) continue;
     const teks = [t.note, t.rawText, t.counterparty].filter(Boolean).join(" · ");
     const tw = new Set(words(teks));
-    const match = payables.find((p) => [p.vendor, p.supplier?.name, ...(p.supplier?.aliases ?? [])].filter((x): x is string => !!x).some((n) => words(n).some((w) => tw.has(w))));
+    // Cocok bila SEMUA kata salah satu nama (vendor "A / B" dipecah per bagian, atau alias supplier) ada di teks, bukan sekadar satu kata umum
+    const match = payables.find((p) => [p.vendor, p.supplier?.name, ...(p.supplier?.aliases ?? [])].filter((x): x is string => !!x).flatMap((n) => n.split(/[\/|,]/)).some((n) => { const nw = words(n); return nw.length > 0 && nw.every((w) => tw.has(w)); }));
     const nominal = l.reduce((a, x) => a + Number(x.debit), 0);
     if (match) angsuran.push({ txId: t.id, txNumber: t.number, date: t.date, teks, akun: l[0].account.code, nominal, utg: match.number, payableId: match.id, sudahDikoreksi: doneAng.has(`UTANG-ANGSURAN:${t.number}`) });
     else tanpaCatatan.push({ txNumber: t.number, date: t.date, teks, nominal });
