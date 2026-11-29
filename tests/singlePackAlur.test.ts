@@ -5,6 +5,8 @@ import { isSinglePackCandidate } from "@/lib/singlePackDiag";
 import { isSinglePackItemName } from "@/lib/singlePackMerge";
 import { diagnosaSinglePackAlur, fisikDariLaporan, planOpnameSinglePack, planSinglePackSaldo } from "@/lib/singlePackAlur";
 import { recordMovement } from "@/lib/stock";
+import { resultItems } from "@/lib/shiftResultCount";
+import { diagnosaLaporanStok } from "@/lib/diagnosaLaporanStok";
 
 class Rollback extends Error {}
 const tag = Date.now().toString(36).slice(-5).toUpperCase();
@@ -96,6 +98,26 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       expect(baru).toMatchObject({ itemSku: T.sku, qty: 222 });
       expect(baru.sumber).toMatch(/3900-05-03/);
       expect((await fisikDariLaporan(tx, "3900-05-02")).find((f) => f.variant === "COWOK")).toMatchObject({ qty: 111 });
+    });
+  });
+
+  it("Single Pack per karakter wajib diminta form Packing walau Item.divisionId kosong; divisi lain tidak; diagnosa laporan menampilkan hitungan (_hasil / stockCount)", async () => {
+    await inRollback(async (tx) => {
+      const { T } = await setup(tx); // T: barang jadi produk SATUAN Cowok, tanpa divisi
+      expect(T.divisionId).toBeNull();
+      const pck = await tx.division.findFirstOrThrow({ where: { reportTemplate: "PACKING" } });
+      const lain = await tx.division.findFirstOrThrow({ where: { reportTemplate: { not: "PACKING" } } });
+      expect((await resultItems(pck.id, tx)).map((i) => i.id)).toContain(T.id);
+      expect((await resultItems(lain.id, tx)).map((i) => i.id)).not.toContain(T.id);
+
+      const sh = await tx.shift.findFirstOrThrow();
+      await tx.shiftReport.create({ data: { date: new Date("3950-05-01T00:00:00Z"), shiftId: sh.id, divisionId: pck.id, status: "TERKIRIM", createdBy: "uji", work: { _hasil: { [T.id]: 321 } }, stockCount: [{ itemId: T.id, name: "x", unit: "pcs", limit: 0, qty: 321 }] } });
+      const d = await diagnosaLaporanStok(tx, { divisi: "Packing", terakhir: 1 });
+      expect(d.masalah.filter((m) => m.includes(T.sku))).toHaveLength(0); // diminta form
+      const r = d.laporan[0];
+      expect(r.tanggal).toBe("3950-05-01");
+      expect(r.hasil.find((h) => h.sku === T.sku)?.qty).toBe(321);
+      expect(r.singlePack.find((x) => x.sku === T.sku)).toMatchObject({ diminta: true, qtyHasil: 321, qtyStockCount: 321 });
     });
   });
 });

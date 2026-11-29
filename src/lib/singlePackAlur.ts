@@ -164,7 +164,12 @@ export async function fisikDariLaporan(db: Prisma.TransactionClient, sampai?: st
     orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 200, include: { shift: { select: { name: true } }, division: { select: { name: true, reportTemplate: true } } },
   });
   const counts = new Map<string, Map<string, number>>();
-  for (const r of reports) counts.set(r.id, await storedCounts((r.work ?? {}) as never, r.division.reportTemplate, db));
+  for (const r of reports) {
+    const m = await storedCounts((r.work ?? {}) as never, r.division.reportTemplate, db);
+    // Hitungan stok akhir shift format lama / bahan divisi (ShiftReport.stockCount = [{itemId, qty}]) ikut dibaca bila barang tidak ada di _hasil
+    if (Array.isArray(r.stockCount)) for (const x of r.stockCount as { itemId?: string; qty?: number | null }[]) if (x?.itemId && typeof x.qty === "number" && !m.has(x.itemId)) m.set(x.itemId, x.qty);
+    counts.set(r.id, m);
+  }
   const out: FisikLaporan[] = [];
   for (const v of alur) {
     const item = v.items.find((i) => i.flowItem);
