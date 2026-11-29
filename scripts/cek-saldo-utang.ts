@@ -3,7 +3,7 @@
  *   pihak,jenis,sisa,tanggal        (jenis = supplier | modal; alias pihak dipisah "|", mis. "Nama Utama|Nama Lain")
  *   npm run cek:saldo-utang -- --file=~/utang-28nov.csv
  * Per pihak: saldo sistem (UTG supplier / pinjaman modal), pembayaran Finance yang cocok nama (sebelum/sesudah tanggal UTG, bertaut/tidak, akun debit),
- * saldo sistem setelah koreksi utang-awal, target, selisih, dan usulan.
+ * saldo sistem setelah koreksi utang-awal, target, selisih, dan usulan. Hanya transaksi bertanggal ≤ tanggal target yang dihitung; yang diinput SETELAH koreksi saldo ditandai (sinkron: koreksi:saldo-utang --sinkron).
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -25,6 +25,9 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
     if (!own.length) console.log("   (tidak ada UTG / pinjaman di sistem)");
     for (const p of a.pembayaran) console.log(`   bayar ${p.txNumber} (${day(p.date)}) ${rp(p.nominal)} ${p.sebelumUtg ? "SEBELUM UTG" : "pada/sesudah UTG"} ${p.bertaut ? `bertaut ${p.bertaut}` : "tidak bertaut"} · debit ${p.debit.map((d) => `${d.akun} ${rp(d.nominal)}`).join(", ") || "-"} · ${p.teks.slice(0, 50)}`);
     for (const t of a.transaksiModal) console.log(`   finance ${t.txNumber} (${day(t.date)}) ${t.arah} ${rp(t.nominal)} · ${t.teks.slice(0, 60)}`);
+    for (const t of a.setelahTarget) console.log(`   (tidak dihitung: bertanggal setelah tanggal target) ${t.txNumber} (${day(t.date)}) ${t.arah} ${rp(t.nominal)} · ${t.teks.slice(0, 50)}`);
+    if (a.koreksiAt) console.log(`   koreksi saldo pertama dibuat ${a.koreksiAt.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+    for (const t of a.susulan) console.log(`   ⚠ DIINPUT SETELAH KOREKSI (bertanggal ≤ target): ${t.txNumber} (${day(t.date)}) ${t.arah} ${rp(t.nominal)} · ${t.teks.slice(0, 50)} → saldo koreksi belum memperhitungkannya: npm run koreksi:saldo-utang -- --file=… --sinkron`);
     console.log(`   saldo sistem ${rp(a.saldoSistem)} · efek koreksi utang-awal ${rp(-a.efekKoreksiAwal)} → setelah koreksi ${rp(a.saldoSetelahKoreksi)} · selisih vs target ${rp(a.selisih)}`);
     for (const u of a.usulan) console.log(`   usul [${u.jenis}] ${rp(u.amount)}: ${u.keterangan}`);
     console.log(`   saldo akhir bila semua usulan diterapkan: ${rp(a.saldoAkhir)} vs target ${rp(a.row.sisa)} ${Math.abs(a.saldoAkhir - a.row.sisa) <= 500 ? "✓" : "✗ (ada yang perlu konfirmasi)"}`);

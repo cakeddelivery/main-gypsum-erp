@@ -149,3 +149,28 @@ export async function planOpnameSinglePack(db: Db, fisik: Partial<Record<Product
   }
   return out;
 }
+
+export type FisikLaporan = { variant: ProductVariant; itemSku: string; qty: number; sumber: string };
+
+/**
+ * Hitungan fisik dari stok akhir (work._hasil) laporan shift TERAKHIR (Packing/Assembling, bukan draf) yang memuat barang Single Pack tiap seri.
+ * `sampai` (YYYY-MM-DD) membatasi tanggal laporan; kosong = paling baru. Seri tanpa laporan yang memuat barangnya tidak muncul.
+ */
+export async function fisikDariLaporan(db: Prisma.TransactionClient, sampai?: string): Promise<FisikLaporan[]> {
+  const { storedCounts } = await import("./shiftResultCount");
+  const alur = await diagnosaSinglePackAlur(db);
+  const reports = await db.shiftReport.findMany({
+    where: { status: { not: "DRAFT" }, division: { reportTemplate: { in: ["PACKING", "ASSEMBLING"] } }, ...(sampai ? { date: { lte: new Date(`${sampai}T00:00:00Z`) } } : {}) },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 200, include: { shift: { select: { name: true } }, division: { select: { name: true, reportTemplate: true } } },
+  });
+  const counts = new Map<string, Map<string, number>>();
+  for (const r of reports) counts.set(r.id, await storedCounts((r.work ?? {}) as never, r.division.reportTemplate, db));
+  const out: FisikLaporan[] = [];
+  for (const v of alur) {
+    const item = v.items.find((i) => i.flowItem);
+    if (!item) continue;
+    const r = reports.find((x) => counts.get(x.id)?.has(item.id));
+    if (r) out.push({ variant: v.variant, itemSku: item.sku, qty: counts.get(r.id)!.get(item.id)!, sumber: `laporan ${r.division.name} ${r.shift.name} ${r.date.toISOString().slice(0, 10)}` });
+  }
+  return out;
+}

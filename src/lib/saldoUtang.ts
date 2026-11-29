@@ -39,6 +39,12 @@ export const namaCocok = (teks: string, aliases: string[]) => {
   return aliases.some((a) => { const aw = words(a); return aw.length > 0 && aw.every((w) => tw.has(w)); });
 };
 
+/** Akhir hari tanggal target (WIB); kosong = tanpa batas */
+const akhirHari = (t: string) => (/^\d{4}-\d{2}-\d{2}$/.test(t) ? new Date(`${t}T23:59:59.999+07:00`) : null);
+/** Catatan payable buatan koreksi (saldo awal / sinkron): selalu ikut saldo walau tanggalnya setelah tanggal target */
+const KOREKSI_NOTE = /Utang lama \(saldo awal\)|Saldo awal \(konfirmasi user\)|Penyesuaian sinkron saldo/i;
+
+export type TxLepas = { txNumber: string; date: Date; arah: string; nominal: number; teks: string; diinput?: Date };
 export type PembayaranRow = { txNumber: string; txId: string; date: Date; nominal: number; teks: string; bertaut: string | null; debit: { akun: string; nominal: number }[]; sebelumUtg: boolean };
 export type UtgRow = { number: string; id: string; date: Date; amount: number; paid: number; sisa: number; vendor: string };
 export type Usulan = { jenis: "RECLAS_BAYAR" | "UTANG_LAMA" | "KURANGI_UTANG_LAMA" | "TAUTKAN_BAYAR" | "SALDO_AWAL_MODAL" | "KONFIRMASI"; amount: number; keterangan: string; txNumber?: string; akunCr?: string; txId?: string };
@@ -49,23 +55,40 @@ export type PihakAnalisa = {
   bayarModal: { txNumber: string; txId: string; date: Date; nominal: number }[];
   /** Saldo akhir bila semua usulan diterapkan (harus = target) */
   saldoAkhir: number;
+  /** Transaksi cocok nama bertanggal SETELAH tanggal target: tidak dihitung */
+  setelahTarget: TxLepas[];
+  /** Waktu koreksi saldo pertama dibuat (UTG/pinjaman buatan koreksi) dan transaksi bertanggal ≤ tanggal target yang diinput SETELAH itu: saldo koreksi belum memperhitungkannya (jalankan --sinkron) */
+  koreksiAt: Date | null;
+  susulan: TxLepas[];
 };
 
 export async function analisaSaldoUtang(db: Db, rows: CsvRow[]): Promise<PihakAnalisa[]> {
   const payables = await db.payable.findMany({ include: { supplier: { select: { name: true, aliases: true } } }, orderBy: { date: "asc" } });
-  const txs = await db.financeTransaction.findMany({ where: { status: "DIBUKUKAN", deletedAt: null, origin: null }, select: { id: true, number: true, date: true, amount: true, direction: true, note: true, rawText: true, counterparty: true, payableId: true, journalId: true } });
+  const txs = await db.financeTransaction.findMany({ where: { status: "DIBUKUKAN", deletedAt: null, origin: null }, select: { id: true, number: true, date: true, createdAt: true, amount: true, direction: true, note: true, rawText: true, counterparty: true, payableId: true, journalId: true } });
   const jl = txs.length ? await db.journalLine.findMany({ where: { journalId: { in: txs.map((t) => t.journalId).filter((x): x is string => !!x) }, debit: { gt: 0 } }, select: { journalId: true, debit: true, account: { select: { code: true } } } }) : [];
   const payNum = new Map(payables.map((p) => [p.id, p.number]));
   const out: PihakAnalisa[] = [];
   for (const row of rows) {
-    const mine = payables.filter((p) => namaCocok([p.vendor, p.supplier?.name, ...(p.supplier?.aliases ?? [])].filter(Boolean).join(" "), row.aliases) || row.aliases.some((a) => namaCocok(p.vendor, [a])));
-    const toUtg = (p: (typeof payables)[number]): UtgRow => ({ number: p.number, id: p.id, date: p.date, amount: Number(p.amount), paid: Number(p.paid), sisa: Number(p.amount) - Number(p.paid), vendor: p.vendor });
+    const batas = akhirHari(row.tanggal);
+    // Pembayaran ber-UTG bertanggal SETELAH tanggal target belum terjadi pada tanggal itu: tidak mengurangi saldo per tanggal target
+    const lewat = new Map<string, number>();
+    if (batas) for (const t of txs) if (t.payableId && t.direction === "KELUAR" && t.date > batas) lewat.set(t.payableId, (lewat.get(t.payableId) ?? 0) + Number(t.amount));
+    const mine = payables.filter((p) => (!batas || p.date <= batas || KOREKSI_NOTE.test(p.note ?? "")) && namaCocok([p.vendor, p.supplier?.name, ...(p.supplier?.aliases ?? [])].filter(Boolean).join(" "), row.aliases) || row.aliases.some((a) => namaCocok(p.vendor, [a])));
+    const toUtg = (p: (typeof payables)[number]): UtgRow => ({ number: p.number, id: p.id, date: p.date, amount: Number(p.amount), paid: Math.max(0, Number(p.paid) - (lewat.get(p.id) ?? 0)), sisa: Number(p.amount) - Math.max(0, Number(p.paid) - (lewat.get(p.id) ?? 0)), vendor: p.vendor });
     const utg = mine.filter((p) => p.kind === "USAHA").map(toUtg);
     const modal = mine.filter((p) => p.kind === "PINJAMAN").map(toUtg);
     const own = row.jenis === "supplier" ? utg : modal;
     const saldoSistem = own.reduce((a, u) => a + u.sisa, 0);
     const firstUtg = utg.length ? Math.min(...utg.map((u) => u.date.getTime())) : null;
-    const matched = txs.filter((t) => namaCocok([t.note, t.rawText, t.counterparty].filter(Boolean).join(" "), row.aliases));
+    const cocok = txs.filter((t) => namaCocok([t.note, t.rawText, t.counterparty].filter(Boolean).join(" "), row.aliases));
+    const matched = cocok.filter((t) => !batas || t.date <= batas);
+    const lepas = (t: (typeof txs)[number]): TxLepas => ({ txNumber: t.number, date: t.date, arah: t.direction, nominal: Number(t.amount), teks: [t.note, t.rawText, t.counterparty].filter(Boolean).join(" · "), diinput: t.createdAt });
+    const setelahTarget = batas ? cocok.filter((t) => t.date > batas).map(lepas) : [];
+    const koreksiPay = mine.filter((p) => KOREKSI_NOTE.test(p.note ?? ""));
+    const kj = await db.journal.findMany({ where: { OR: ["KURANG", "LAMA", "TAUT"].map((k) => ({ sourceId: `SALDO-UTANG-${k}:${row.pihak}` })).concat([{ sourceId: `SALDO-AWAL-MODAL:${row.pihak}` }]).concat({ sourceId: { startsWith: `SALDO-UTANG-SINKRON:${row.pihak}:` } } as never) }, select: { createdAt: true } });
+    const stamps = [...koreksiPay.map((p) => p.createdAt.getTime()), ...kj.map((j) => j.createdAt.getTime())];
+    const koreksiAt = stamps.length ? new Date(Math.min(...stamps)) : null;
+    const susulan = koreksiAt ? matched.filter((t) => t.createdAt > koreksiAt).map(lepas) : [];
     const pembayaran: PembayaranRow[] = row.jenis === "supplier" ? matched.filter((t) => t.direction === "KELUAR").map((t) => ({
       txNumber: t.number, txId: t.id, date: t.date, nominal: Number(t.amount), teks: [t.note, t.rawText, t.counterparty].filter(Boolean).join(" · "), bertaut: t.payableId ? payNum.get(t.payableId) ?? "?" : null,
       debit: jl.filter((l) => l.journalId === t.journalId).map((l) => ({ akun: l.account.code, nominal: Number(l.debit) })), sebelumUtg: firstUtg != null && t.date.getTime() < firstUtg,
@@ -109,7 +132,7 @@ export async function analisaSaldoUtang(db: Db, rows: CsvRow[]): Promise<PihakAn
     }
     const saldoAkhir = row.jenis === "supplier" ? saldoSetelahKoreksi - usulan.filter((u) => u.jenis === "RECLAS_BAYAR").reduce((x, u) => x + u.amount, 0) + adj : saldoSistem + adj;
     const transaksiModal = row.jenis === "modal" ? matched.map((t) => ({ txNumber: t.number, date: t.date, arah: t.direction, nominal: Number(t.amount), teks: [t.note, t.rawText, t.counterparty].filter(Boolean).join(" · ") })) : [];
-    out.push({ row, utg, pembayaran, modal, saldoSistem, efekKoreksiAwal, saldoSetelahKoreksi, selisih, usulan, transaksiModal, bayarModal: bayarModalRows, saldoAkhir });
+    out.push({ row, utg, pembayaran, modal, saldoSistem, efekKoreksiAwal, saldoSetelahKoreksi, selisih, usulan, transaksiModal, bayarModal: bayarModalRows, saldoAkhir, setelahTarget, koreksiAt, susulan });
   }
   return out;
 }
@@ -186,4 +209,75 @@ export async function koreksiSaldoUtang(db: PrismaClient, rows: CsvRow[], apply:
     }, { isolationLevel: "Serializable", timeout: 30000 });
   }
   return { analisa: a, rencana, done };
+}
+
+
+export type SinkronHasil = {
+  row: CsvRow; saldoKini: number; delta: number; aksi: "sudah-sesuai" | "tambah" | "kurangi"; kode: string | null; dibuat: boolean; saldoSesudah: number;
+  /** Tidak bisa disinkronkan otomatis (mis. mengurangi lebih besar dari sisa utang) */
+  masalah: string | null; peringatan: string[]; susulan: TxLepas[]; setelahTarget: TxLepas[];
+};
+
+/**
+ * Sinkron ulang saldo per tanggal target: saldo sistem (UTG / pinjaman per tanggal target, termasuk koreksi lama) dibandingkan dengan target;
+ * selisihnya dikoreksi dengan SATU jurnal delta bersumber SALDO_AWAL, sourceId `SALDO-UTANG-SINKRON:<pihak>:<n>` (tidak ada yang dihapus atau dibalik; koreksi lama tetap).
+ * Selisih + : Dr 3-9000 / Cr akun hutang + UTG/pinjaman baru. Selisih − : Dr akun hutang / Cr 3-9000, menambah terbayar pada UTG/pinjaman (terlama dulu).
+ * Idempoten: setelah sinkron selisih 0 sehingga dijalankan ulang tidak membuat apa pun. Satu transaksi per pihak.
+ */
+export async function sinkronSaldoUtang(db: PrismaClient, rows: CsvRow[], apply: boolean, opsi: { pihak?: string } = {}): Promise<SinkronHasil[]> {
+  const target = opsi.pihak ? rows.filter((r) => r.aliases.some((a) => a.toLowerCase() === opsi.pihak!.toLowerCase())) : rows;
+  if (!target.length) throw new Error(`Pihak "${opsi.pihak}" tidak ada di file`);
+  const actor = { id: "system", name: "skrip koreksi:saldo-utang --sinkron" };
+  const out: SinkronHasil[] = [];
+  for (const row of target) {
+    const [a] = await analisaSaldoUtang(db, [row]);
+    const own = row.jenis === "supplier" ? a.utg : a.modal;
+    const delta = row.sisa - a.saldoSistem;
+    const peringatan: string[] = [];
+    if (row.jenis === "supplier") {
+      const lepas = a.pembayaran.filter((p) => !p.bertaut && !p.sebelumUtg && p.debit.some((d) => d.akun === COA.UTANG_USAHA || INV.includes(d.akun)));
+      if (lepas.length) peringatan.push(`pembayaran bertanggal ≤ target yang belum bertaut ke UTG (${lepas.map((p) => p.txNumber).join(", ")}): tautkan dulu (koreksi:utang-awal --angsuran=ya atau --tautkan-bayar) agar tidak terhitung dua kali`);
+    } else if (a.bayarModal.length) peringatan.push(`pembayaran ke pemberi pinjaman yang belum bertaut (${a.bayarModal.map((b) => b.txNumber).join(", ")}): tautkan dulu`);
+    if (a.susulan.length) peringatan.push(`${a.susulan.length} transaksi bertanggal ≤ target diinput SETELAH koreksi (${a.susulan.map((t) => t.txNumber).join(", ")}): inilah yang membuat saldo menyimpang dari target`);
+    const h: SinkronHasil = { row, saldoKini: a.saldoSistem, delta, aksi: Math.abs(delta) <= TOL ? "sudah-sesuai" : delta > 0 ? "tambah" : "kurangi", kode: null, dibuat: false, saldoSesudah: a.saldoSistem, masalah: null, peringatan, susulan: a.susulan, setelahTarget: a.setelahTarget };
+    if (h.aksi === "kurangi" && -delta > own.reduce((x, u) => x + Math.max(0, u.sisa), 0) + TOL) h.masalah = `selisih −${Math.round(-delta).toLocaleString("id-ID")} lebih besar dari sisa utang yang bisa dikurangi`;
+    if (apply && h.aksi !== "sudah-sesuai" && !h.masalah) {
+      await db.$transaction(async (tx) => {
+        // Hitung ulang di dalam transaksi (data bisa berubah sejak pratinjau)
+        const [f] = await analisaSaldoUtang(tx, [row]);
+        const d = Math.round(row.sisa - f.saldoSistem);
+        if (Math.abs(d) <= TOL) return;
+        const n = (await tx.journal.count({ where: { sourceId: { startsWith: `SALDO-UTANG-SINKRON:${row.pihak}:` } } })) + 1;
+        const kode = `SALDO-UTANG-SINKRON:${row.pihak}:${n}`;
+        const date = new Date();
+        const storeId = await defaultStoreId(tx);
+        const ownF = row.jenis === "supplier" ? f.utg : f.modal;
+        if (d > 0) {
+          if (row.jenis === "supplier") {
+            const j = await postJournal(tx, { date, storeId, description: `Sinkron saldo utang ${row.pihak} per ${row.tanggal || "target"}: Dr 3-9000 / Cr 2-1100`.slice(0, 150), source: "SALDO_AWAL", sourceId: kode, actor, lines: [{ accountCode: COA.EKUITAS_SALDO_AWAL, debit: d }, { accountCode: COA.UTANG_USAHA, credit: d }] });
+            const sup = await tx.supplier.findFirst({ where: { name: { equals: row.pihak, mode: "insensitive" } }, select: { id: true } });
+            await tx.payable.create({ data: { number: await nextNumber(tx, "UTG", date), vendor: row.pihak, supplierId: sup?.id ?? null, storeId, date, amount: BigInt(d), note: "Penyesuaian sinkron saldo", journalId: j.id } });
+          } else await createLoanRecord({ lender: row.pihak, amount: d, date, note: "Penyesuaian sinkron saldo", paidBefore: 0 }, actor, tx);
+        } else {
+          let left = -d;
+          const liab = row.jenis === "supplier" ? COA.UTANG_USAHA : (await tx.payable.findUnique({ where: { id: ownF[0]?.id ?? "" }, select: { coaAccount: { select: { code: true } } } }))?.coaAccount?.code ?? COA.UTANG_PINJAMAN;
+          for (const u of [...ownF].sort((x, y) => x.date.getTime() - y.date.getTime())) {
+            if (left <= 0) break;
+            const cur = await tx.payable.findUniqueOrThrow({ where: { id: u.id } });
+            const take = Math.min(left, Number(cur.amount) - Number(cur.paid));
+            if (take > 0) { await tx.payable.update({ where: { id: u.id }, data: { paid: { increment: BigInt(take) } } }); left -= take; }
+          }
+          if (left > TOL) throw new Error(`${row.pihak}: sisa utang tidak cukup untuk dikurangi (kurang ${Math.round(left)})`);
+          await postJournal(tx, { date, storeId, description: `Sinkron saldo ${row.pihak} per ${row.tanggal || "target"}: Dr ${liab} / Cr 3-9000`.slice(0, 150), source: "SALDO_AWAL", sourceId: kode, actor, lines: [{ accountCode: liab, debit: -d }, { accountCode: COA.EKUITAS_SALDO_AWAL, credit: -d }] });
+        }
+        await tx.auditLog.create({ data: { actorName: actor.name, action: "SALDO_UTANG_SINKRON", entity: "Payable", entityId: row.pihak, data: { kode, delta: d } as unknown as Prisma.InputJsonValue } });
+        h.kode = kode;
+        h.dibuat = true;
+      }, { isolationLevel: "Serializable", timeout: 30000 });
+      const [g] = await analisaSaldoUtang(db, [row]);
+      h.saldoSesudah = g.saldoSistem;
+    } else if (h.aksi !== "sudah-sesuai") h.saldoSesudah = row.sisa;
+    out.push(h);
+  }
+  return out;
 }
