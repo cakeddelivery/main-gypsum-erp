@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { isSinglePackCandidate } from "@/lib/singlePackDiag";
 import { isSinglePackItemName } from "@/lib/singlePackMerge";
-import { diagnosaSinglePackAlur, planOpnameSinglePack, planSinglePackSaldo } from "@/lib/singlePackAlur";
+import { diagnosaSinglePackAlur, fisikDariLaporan, planOpnameSinglePack, planSinglePackSaldo } from "@/lib/singlePackAlur";
 import { recordMovement } from "@/lib/stock";
 
 class Rollback extends Error {}
@@ -80,6 +80,22 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       expect(await tx.stockMovement.count({ where: { ref: "OPN:SP:COWOK" } })).toBe(0); // pratinjau
       await recordMovement(tx, { type: "PENYESUAIAN", itemId: T.id, fromLocationId: loc.id, qty: 25, increase: true, allowNegative: true, ref: "OPN:SP:COWOK", date: new Date() }, { id: "t", name: "t" });
       expect(await planOpnameSinglePack(tx, { COWOK: 25 }, loc.id)).toHaveLength(0); // idempoten
+    });
+  });
+
+  it("hitungan fisik dari stok akhir laporan shift Packing terakhir (sumber ikut tampil; batas tanggal; draf diabaikan)", async () => {
+    await inRollback(async (tx) => {
+      const { T } = await setup(tx);
+      const pck = await tx.division.findFirstOrThrow({ where: { reportTemplate: "PACKING" } });
+      const sh = await tx.shift.findFirstOrThrow();
+      const mk = (date: string, qty: number, status: "TERKIRIM" | "DRAFT") => tx.shiftReport.create({ data: { date: new Date(`${date}T00:00:00Z`), shiftId: sh.id, divisionId: pck.id, status, createdBy: "uji", work: { _hasil: { [T.id]: qty } } } });
+      await mk("3900-05-01", 111, "TERKIRIM");
+      await mk("3900-05-03", 222, "TERKIRIM");
+      await mk("3900-05-05", 999, "DRAFT");
+      const baru = (await fisikDariLaporan(tx)).find((f) => f.variant === "COWOK")!;
+      expect(baru).toMatchObject({ itemSku: T.sku, qty: 222 });
+      expect(baru.sumber).toMatch(/3900-05-03/);
+      expect((await fisikDariLaporan(tx, "3900-05-02")).find((f) => f.variant === "COWOK")).toMatchObject({ qty: 111 });
     });
   });
 });

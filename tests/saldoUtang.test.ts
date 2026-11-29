@@ -40,7 +40,7 @@ describe("Analisa & koreksi saldo utang (sintetis)", () => {
     await mkTx("1", 200_000, "1-1401", day(0)); // sebelum UTG (tidak mengurangi UTG)
     await mkTx("2", 300_000, "1-1401", day(3)); // sesudah UTG, debit persediaan → mengurangi UTG setelah koreksi utang-awal
     const beban = await mkTx("3", 150_000, "6-1250", day(4)); // dibukukan sebagai beban → reklas
-    const rows = parseUtangCsv(`${nama},supplier,400000,2026-11-28`);
+    const rows = parseUtangCsv(`${nama},supplier,400000,3600-12-31`);
     const [a] = await analisaSaldoUtang(prisma, rows);
     expect(a.saldoSistem).toBe(1_000_000);
     expect(a.pembayaran.find((x) => x.txNumber.endsWith("-1"))?.sebelumUtg).toBe(true);
@@ -69,7 +69,7 @@ describe("Analisa & koreksi saldo utang (sintetis)", () => {
 
   it("supplier sistem < target → utang lama (Dr 3-9000 / Cr 2-1100 + UTG baru), idempoten; modal → saldo awal pinjaman lewat fungsi Pinjaman", async () => {
     const nama = `Pihak Kurang ${tag}`;
-    const rows = parseUtangCsv(`${nama},supplier,250000,2026-11-28`);
+    const rows = parseUtangCsv(`${nama},supplier,250000,3600-12-31`);
     const [a] = await analisaSaldoUtang(prisma, rows);
     expect(a.selisih).toBe(-250_000);
     expect(a.usulan[0]).toMatchObject({ jenis: "UTANG_LAMA", amount: 250_000 });
@@ -82,7 +82,7 @@ describe("Analisa & koreksi saldo utang (sintetis)", () => {
     expect(await prisma.payable.count({ where: { vendor: nama } })).toBe(1);
 
     const modal = `Pemberi Sintetis ${tag}`;
-    const mrows = parseUtangCsv(`${modal},modal,500000,2026-11-28`);
+    const mrows = parseUtangCsv(`${modal},modal,500000,3600-12-31`);
     const [m] = await analisaSaldoUtang(prisma, mrows);
     expect(m.usulan[0]).toMatchObject({ jenis: "SALDO_AWAL_MODAL", amount: 500_000 });
     await koreksiSaldoUtang(prisma, mrows, true, { pihak: modal, saldoAwalModal: true });
@@ -110,7 +110,7 @@ describe("Surplus, tautan pembayaran 2-1100, modal dengan cicilan yang sudah dib
     const ju = await jurnal("UTANG", `UTG-${tag}B`, [{ code: "1-1401", debit: 1_000_000 }, { code: "2-1100", credit: 1_000_000 }], day(2), `Hutang ${tag}b`);
     const p = await prisma.payable.create({ data: { number: `UTG-${tag}B`, kind: "USAHA", vendor: nama, storeId: st.id, date: day(2), amount: 1_000_000n, journalId: ju.id } });
     const taut = await mkTx("T", nama, 100_000, "2-1100", day(3)); // sudah Dr 2-1100, belum bertaut
-    const rows = parseUtangCsv(`${nama},supplier,600000,2026-11-28`);
+    const rows = parseUtangCsv(`${nama},supplier,600000,3600-12-31`);
     const [a] = await analisaSaldoUtang(prisma, rows);
     expect(a.usulan.find((u) => u.jenis === "TAUTKAN_BAYAR")?.amount).toBe(100_000);
     expect(a.saldoSetelahKoreksi).toBe(900_000);
@@ -133,7 +133,7 @@ describe("Surplus, tautan pembayaran 2-1100, modal dengan cicilan yang sudah dib
   it("modal dengan cicilan yang sudah dibukukan (Dr kewajiban): saldo awal = target + cicilan, cicilan ditautkan → sisa = target, tidak dihitung dua kali", async () => {
     const nama = `Pemberi Cicil ${tag}`;
     const cicil = await mkTx("M", nama, 300_000, "2-1400", day(1));
-    const rows = parseUtangCsv(`${nama},modal,500000,2026-11-28`);
+    const rows = parseUtangCsv(`${nama},modal,500000,3600-12-31`);
     const [a] = await analisaSaldoUtang(prisma, rows);
     expect(a.bayarModal).toHaveLength(1);
     expect(a.usulan[0]).toMatchObject({ jenis: "SALDO_AWAL_MODAL", amount: 800_000 });
