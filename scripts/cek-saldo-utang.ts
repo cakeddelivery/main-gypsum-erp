@@ -27,7 +27,8 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
     for (const t of a.transaksiModal) console.log(`   finance ${t.txNumber} (${day(t.date)}) ${t.arah} ${rp(t.nominal)} · ${t.teks.slice(0, 60)}`);
     console.log(`   saldo sistem ${rp(a.saldoSistem)} · efek koreksi utang-awal ${rp(-a.efekKoreksiAwal)} → setelah koreksi ${rp(a.saldoSetelahKoreksi)} · selisih vs target ${rp(a.selisih)}`);
     for (const u of a.usulan) console.log(`   usul [${u.jenis}] ${rp(u.amount)}: ${u.keterangan}`);
+    console.log(`   saldo akhir bila semua usulan diterapkan: ${rp(a.saldoAkhir)} vs target ${rp(a.row.sisa)} ${Math.abs(a.saldoAkhir - a.row.sisa) <= 500 ? "✓" : "✗ (ada yang perlu konfirmasi)"}`);
     if (!a.usulan.length) console.log("   ✓ sesuai target");
   }
-  console.log("\nKoreksi per pihak (pratinjau; --jalankan setelah npm run backup): npm run koreksi:saldo-utang -- --file=… --pihak=<nama> --utang-lama | --reklas-bayar | --saldo-awal-modal");
+  console.log("\nKoreksi per pihak (pratinjau; --jalankan setelah npm run backup): npm run koreksi:saldo-utang -- --file=… --pihak=<nama> --utang-lama | --reklas-bayar | --tautkan-bayar | --saldo-awal-modal");
 })().catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => prisma.$disconnect());
