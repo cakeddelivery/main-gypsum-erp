@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { StockError, locationOfType, locationSettings, recordMovement } from "./stock";
+import { StockError, boronganLocationIds, locationOfType, locationSettings, recordMovement } from "./stock";
 
 /**
  * Rekonsiliasi LOKASI stok (pratinjau dulu): tiap barang punya SATU lokasi menurut jenisnya (locationOfType: bahan → gudang bahan,
@@ -13,10 +13,12 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export type LokasiSaldo = { id: string; lokasi: string; qty: number; gudang: boolean };
 export type LokasiUsulan = { fromId: string; toId: string; from: string; to: string; qty: number };
+export type PlanOpsi = { /** Tutup saldo minus di gudang dari saldo PLUS titik borongan / driver (barang yang sama): TRANSFER titik → gudang sebesar minusnya */ titik?: boolean };
 export type LokasiRow = { itemId: string; sku: string; name: string; type: string; avgCost: number; canonical: string | null; saldo: LokasiSaldo[]; total: number; usulan: LokasiUsulan[]; negatif: boolean };
 
-export async function planLokasiStok(db: Db): Promise<LokasiRow[]> {
+export async function planLokasiStok(db: Db, opsi: PlanOpsi = {}): Promise<LokasiRow[]> {
   const locs = await locationSettings(db);
+  const borongan = opsi.titik ? await boronganLocationIds(db) : new Set<string>();
   const wh = new Set([locs.raw, locs.wip, locs.finished].filter((x): x is string => !!x));
   const names = new Map((await db.location.findMany({ select: { id: true, name: true } })).map((l) => [l.id, l.name]));
   const mvs = await db.stockMovement.findMany({ select: { itemId: true, qty: true, fromLocationId: true, toLocationId: true } });
@@ -33,6 +35,22 @@ export async function planLokasiStok(db: Db): Promise<LokasiRow[]> {
     if (canon) for (const s of saldo.filter((x) => x.gudang && x.id !== canon)) {
       usulan.push(s.qty > 0 ? { fromId: s.id, toId: canon, from: s.lokasi, to: names.get(canon) ?? canon, qty: s.qty } : { fromId: canon, toId: s.id, from: names.get(canon) ?? canon, to: s.lokasi, qty: -s.qty });
     }
+    if (opsi.titik) {
+      // Saldo setelah usulan di atas; gudang yang masih minus ditutup dari titik borongan / driver yang plus (terbesar dulu), net total tetap
+      const after = new Map(saldo.map((s) => [s.id, s.qty]));
+      for (const u of usulan) { after.set(u.fromId, r3((after.get(u.fromId) ?? 0) - u.qty)); after.set(u.toId, r3((after.get(u.toId) ?? 0) + u.qty)); }
+      for (const g of saldo.filter((x) => x.gudang)) {
+        let need = -(after.get(g.id) ?? 0);
+        if (need <= EPS) continue;
+        for (const t of saldo.filter((x) => borongan.has(x.id) && (after.get(x.id) ?? 0) > EPS).sort((a, b) => (after.get(b.id) ?? 0) - (after.get(a.id) ?? 0))) {
+          if (need <= EPS) break;
+          const q = r3(Math.min(need, after.get(t.id) ?? 0));
+          usulan.push({ fromId: t.id, toId: g.id, from: t.lokasi, to: g.lokasi, qty: q });
+          after.set(t.id, r3((after.get(t.id) ?? 0) - q));
+          need = r3(need - q);
+        }
+      }
+    }
     const total = r3(saldo.reduce((a, x) => a + x.qty, 0));
     const negatif = saldo.some((x) => x.qty < 0);
     if (usulan.length || negatif) rows.push({ itemId: it.id, sku: it.sku, name: it.name, type: it.type, avgCost: Number(it.avgCost), canonical: canon ? names.get(canon) ?? canon : null, saldo, total, usulan, negatif });
@@ -40,8 +58,8 @@ export async function planLokasiStok(db: Db): Promise<LokasiRow[]> {
   return rows.sort((a, b) => a.type.localeCompare(b.type) || a.sku.localeCompare(b.sku));
 }
 
-export async function koreksiLokasiStok(db: PrismaClient, apply: boolean, opt: { onlySku?: (sku: string) => boolean } = {}) {
-  const rows = (await planLokasiStok(db)).filter((r) => !opt.onlySku || opt.onlySku(r.sku));
+export async function koreksiLokasiStok(db: PrismaClient, apply: boolean, opt: { onlySku?: (sku: string) => boolean } & PlanOpsi = {}) {
+  const rows = (await planLokasiStok(db, { titik: opt.titik })).filter((r) => !opt.onlySku || opt.onlySku(r.sku));
   if (!apply) return { rows, transfers: 0 };
   let transfers = 0;
   const actor = { id: "system", name: "skrip koreksi:lokasi-stok" };
