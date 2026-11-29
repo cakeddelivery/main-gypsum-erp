@@ -109,6 +109,8 @@ async function antarSudah(db: Db): Promise<number> {
 }
 
 const memoOf = (k: Kelompok | "SISA", ref: string) => `REKON:${k}:${ref}`;
+/** Memo koreksi:utang-awal atas transaksi Finance (Cr persediaan): pembayaran utang lama / angsuran, bukan pembelian stok */
+const UTANG_MEMO = ["UTANG-ANGSURAN", "UTANG-ANGSURAN-AWAL", "UTANG-LAMA-BAYAR"];
 
 /** Yang sudah dikoreksi sebelumnya per memo (debit − kredit baris akun persediaan pada jurnal REKON_PERSEDIAAN) */
 async function adjustedByMemo(db: Db, accId: Map<string, string>) {
@@ -165,7 +167,9 @@ export async function rekonPersediaan(db: Db): Promise<RekonResult> {
     const t = finById.get(txId)!;
     const ref = t.number;
     // adjusted = debit − kredit koreksi sebelumnya pada akun persediaan (kredit = negatif): menambahkannya mengurangi selisih yang tersisa
-    const gap = g - (mvByTx.get(`${ref}|${code}`) ?? 0) + (adjusted.get(`${code}|${memoOf("FINANCE_TANPA_STOK", ref)}`) ?? 0) + (adjusted.get(`${code}|${memoOf("FINANCE_TANPA_STOK", ref)}:LPG`) ?? 0);
+    const gap = g - (mvByTx.get(`${ref}|${code}`) ?? 0) + (adjusted.get(`${code}|${memoOf("FINANCE_TANPA_STOK", ref)}`) ?? 0) + (adjusted.get(`${code}|${memoOf("FINANCE_TANPA_STOK", ref)}:LPG`) ?? 0)
+      // Koreksi utang awal (koreksi:utang-awal) atas transaksi ini juga menutup selisihnya: jangan dihitung dua kali
+      + UTANG_MEMO.reduce((a, m) => a + (adjusted.get(`${code}|REKON:${m}:${ref}`) ?? 0), 0);
     if (Math.abs(gap) <= TOLERANSI) continue;
     const kat = t.categoryId ? catName.get(t.categoryId) : null;
     // Pembelian LPG (dari deskripsi / rincian): bagian LPG → beban LPG; deskripsi campur → hanya nominal baris LPG bila terbaca

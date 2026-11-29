@@ -3,7 +3,8 @@
  * TRANSFER antar gudang (nilai & total tidak berubah, tanpa jurnal), ref REKON:LOKASI:<sku>. Idempoten.
  *   npm run koreksi:lokasi-stok                -> pratinjau: saldo per lokasi per barang + usulan transfer (+ asal harga rata-rata Cat Plastik)
  *   npm run koreksi:lokasi-stok -- --jalankan  -> menyimpan (jalankan `npm run backup` dulu)
- * Titik borongan / driver / stok divisi tidak disentuh. Barang yang total stoknya tetap negatif = hasil belum tercatat (bukan masalah lokasi).
+ * --titik: gudang yang masih minus ditutup dari saldo PLUS titik borongan / driver barang yang sama (TRANSFER titik → gudang, ref REKON:LOKASI:<sku>; stok titik berkurang, total tetap).
+ * Tanpa --titik, titik borongan / driver / stok divisi tidak disentuh. Barang yang total stoknya tetap negatif = hasil belum tercatat (bukan masalah lokasi).
  */
 import { PrismaClient } from "@prisma/client";
 import { koreksiLokasiStok } from "../src/lib/lokasiStok";
@@ -11,9 +12,10 @@ import { refGroup } from "../src/lib/rekonPersediaan";
 
 const prisma = new PrismaClient();
 const apply = process.argv.includes("--jalankan");
+const titik = process.argv.includes("--titik");
 const rp = (n: number) => `Rp ${Math.round(n).toLocaleString("id-ID")}`;
 (async () => {
-  const { rows, transfers } = await koreksiLokasiStok(prisma, apply);
+  const { rows, transfers } = await koreksiLokasiStok(prisma, apply, { titik });
   console.log(apply ? `DISIMPAN: ${transfers} transfer` : "PRATINJAU (belum disimpan):");
   const tipe = (t: string) => (t === "BARANG_DALAM_PROSES" ? "setengah jadi" : t === "BARANG_JADI" ? "barang jadi" : "bahan baku");
   for (const r of rows) {
