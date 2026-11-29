@@ -18,7 +18,7 @@ function proyek(opsi: { opensslGagal?: boolean } = {}) {
   if (opsi.opensslGagal) writeFileSync(join(bin, "openssl"), "#!/bin/sh\nexit 1\n");
   for (const f of readdirSync(bin)) chmodSync(join(bin, f), 0o755);
   const run = (env: Record<string, string> = {}) =>
-    spawnSync("bash", [join(root, "scripts/backup.sh")], { cwd: root, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, DATABASE_URL: "postgresql://u:p@localhost:5432/db", ...env } as NodeJS.ProcessEnv });
+    spawnSync("bash", [join(root, "scripts/backup.sh")], { cwd: root, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, DATABASE_URL: "postgresql://u:p@localhost:5432/db", ...env } as unknown as NodeJS.ProcessEnv });
   const ls = (pat: RegExp) => (existsSync(join(root, "backups")) ? readdirSync(join(root, "backups")).filter((f) => pat.test(f)) : []);
   return { root, run, ls };
 }
