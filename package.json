@@ -70,6 +70,7 @@
     "tautkan:transaksi": "tsx scripts/tautkan-transaksi.ts",
     "kompres:file": "tsx scripts/kompres-file.ts",
     "backup": "bash scripts/backup.sh",
+    "cek:disk": "bash scripts/cek-disk.sh",
     "restore": "bash scripts/restore.sh",
     "backup:buka": "bash scripts/decrypt-backup.sh",
     "test:hp": "node scripts/cek-tampilan-hp.cjs",
