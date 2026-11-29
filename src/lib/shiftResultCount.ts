@@ -18,6 +18,17 @@ export function bigDiff(diff: number, system: number) {
   return Math.abs(diff) >= 10 && Math.abs(diff) >= Math.abs(system) * 0.1;
 }
 
+/** Barang jadi Single Pack per karakter yang dipakai Packing: produk SATUAN per karakter (urutan yang sama dengan flowItem, katalog lebih dulu) */
+export async function singlePackItemIds(db: Tx | typeof prisma = prisma): Promise<string[]> {
+  const { SATUAN_ORDER, SINGLE_PACK_VARIANTS } = await import("./singlePackFix");
+  const ids: string[] = [];
+  for (const variant of SINGLE_PACK_VARIANTS) {
+    const p = await db.product.findFirst({ where: { type: "SATUAN", variant, active: true, finishedItemId: { not: null } }, orderBy: SATUAN_ORDER, select: { finishedItemId: true } });
+    if (p?.finishedItemId) ids.push(p.finishedItemId);
+  }
+  return ids;
+}
+
 /**
  * Barang setengah jadi & produk jadi yang menjadi tanggung jawab divisi (Master data → Divisi penanggung jawab).
  * Hanya barang aktif. Setengah jadi dihitung di gudang setengah jadi, produk jadi di gudang barang jadi.
@@ -27,8 +38,12 @@ export async function resultItems(divisionId: string, db: Tx | typeof prisma = p
   // yang Item.divisionId-nya KOSONG. Yang divisinya terisi divisi lain tidak ditarik (dihitung dua divisi = penyesuaian saling timpa): perbaiki lewat koreksi:divisi-hasil
   const outputs = await db.pieceTask.findMany({ where: { divisionId, active: true, outputItemId: { not: null } }, select: { outputItemId: true } });
   const outIds = [...new Set(outputs.map((t) => t.outputItemId!))];
+  // Single Pack per karakter (barang jadi produk SATUAN yang dipakai Packing, sama dengan flowItem laporan shift) WAJIB dihitung di laporan Packing,
+  // apa pun Item.divisionId-nya (kosong / divisi lain): tanpa ini form Packing tidak memintanya dan stok Single Pack tidak pernah disamakan dengan fisik
+  const div = await db.division.findUnique({ where: { id: divisionId }, select: { reportTemplate: true } });
+  const spIds = div?.reportTemplate === "PACKING" ? await singlePackItemIds(db) : [];
   return db.item.findMany({
-    where: { active: true, type: { in: ["BARANG_DALAM_PROSES", "BARANG_JADI"] }, OR: [{ divisionId }, ...(outIds.length ? [{ id: { in: outIds }, divisionId: null }] : [])] },
+    where: { active: true, type: { in: ["BARANG_DALAM_PROSES", "BARANG_JADI"] }, OR: [{ divisionId }, ...(outIds.length ? [{ id: { in: outIds }, divisionId: null }] : []), ...(spIds.length ? [{ id: { in: spIds } }] : [])] },
     orderBy: [{ type: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
     select: { id: true, sku: true, name: true, unit: true, type: true, minStock: true },
   });
