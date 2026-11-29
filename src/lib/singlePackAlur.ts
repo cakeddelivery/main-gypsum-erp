@@ -12,7 +12,12 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const WORD: Record<string, RegExp> = { HEWAN: /hewan/i, COWOK: /cowok/i, CEWEK: /cewek/i, TRANSPORTASI: /transport/i };
 
 export type RefFlow = { ref: string; masuk: number; keluar: number; pertama: string; terakhir: string; catatan: string | null };
-export type ItemAlur = { id: string; avgCost: number; sku: string; name: string; type: string; active: boolean; saldo: { lokasiId: string; lokasi: string; qty: number }[]; flows: RefFlow[]; /** Keluar (bukan SETUP/REKON) bertanggal SETELAH mutasi SETUP terakhir barang ini */ keluarSetelahSetup: number; /** Terakhir ada mutasi SETUP */ setupTerakhir: string | null; usedBy: string[]; flowItem: boolean };
+export type Pasangan = { sku: string; name: string; active: boolean; arah: "masuk" | "keluar"; qty: number; tanggal: string; saldo: { lokasi: string; qty: number }[] };
+export type ItemAlur = { id: string; avgCost: number; sku: string; name: string; type: string; active: boolean; saldo: { lokasiId: string; lokasi: string; qty: number }[]; flows: RefFlow[]; /** Keluar (bukan SETUP/REKON) bertanggal SETELAH mutasi SETUP terakhir barang ini */ keluarSetelahSetup: number; /** Terakhir ada mutasi SETUP */ setupTerakhir: string | null; usedBy: string[]; flowItem: boolean;
+  /** Stok awal (ref AWAL/CUTOVER/STOK_AWAL): tanggal dan jumlah; keluar (pemakaian bukan SETUP/REKON) sebelum vs sesudah tanggal itu; saldo bila hanya dihitung sejak stok awal */
+  awal: { tanggal: string; qty: number } | null; keluarSebelumAwal: number; keluarSesudahAwal: number; saldoSejakAwal: number | null;
+  /** Pasangan mutasi SETUP:SATUKAN-SP (barang lawan: arah dari sisi BARANG LAWAN) beserta saldonya sekarang */
+  pasangan: Pasangan[] };
 export type TugasKeluaran = { code: string; name: string; outputSku: string | null; outputName: string | null; setoran: number };
 export type AlurVariant = { variant: ProductVariant; items: ItemAlur[]; tugas: TugasKeluaran[]; vonis: string[] };
 
@@ -41,11 +46,29 @@ export async function diagnosaSinglePackAlur(db: Db): Promise<AlurVariant[]> {
         per.set(k, f);
         if (/^SETUP:SATUKAN/i.test(k)) setupAt = m.date;
       }
+      const isAwal = (m: { ref: string | null }) => /^(AWAL|CUTOVER|STOK_AWAL)\b/i.test(refKey(m.ref));
+      const awalMv = mvs.filter((m) => m.toLocationId && isAwal(m));
+      const awalAt = awalMv.length ? awalMv.reduce((a, m) => (m.date < a ? m.date : a), awalMv[0].date) : null;
+      const awalQty = awalMv.reduce((a, m) => a + Number(m.qty), 0);
+      const pakai = (m: { ref: string | null; fromLocationId: string | null; toLocationId: string | null }) => !!m.fromLocationId && !m.toLocationId && !/^(SETUP|REKON)/i.test(refKey(m.ref));
+      const sebelum = awalAt ? mvs.filter((m) => pakai(m) && m.date < awalAt).reduce((a, m) => a + Number(m.qty), 0) : 0;
+      const sesudah = awalAt ? mvs.filter((m) => pakai(m) && m.date >= awalAt).reduce((a, m) => a + Number(m.qty), 0) : 0;
+      const pasangan: Pasangan[] = [];
+      for (const m of mvs.filter((x) => /^SETUP:SATUKAN/i.test(refKey(x.ref)) && x.ref)) {
+        const lawan = await db.stockMovement.findMany({ where: { ref: m.ref, date: m.date, itemId: { not: it.id } }, select: { itemId: true, qty: true, fromLocationId: true, toLocationId: true, item: { select: { sku: true, name: true, active: true } } } });
+        for (const l of lawan) {
+          const sal = await db.stockMovement.findMany({ where: { itemId: l.itemId }, select: { qty: true, fromLocationId: true, toLocationId: true } });
+          const b = new Map<string, number>();
+          for (const x of sal) { if (x.toLocationId) b.set(x.toLocationId, (b.get(x.toLocationId) ?? 0) + Number(x.qty)); if (x.fromLocationId) b.set(x.fromLocationId, (b.get(x.fromLocationId) ?? 0) - Number(x.qty)); }
+          pasangan.push({ sku: l.item.sku, name: l.item.name, active: l.item.active, arah: l.toLocationId ? "masuk" : "keluar", qty: r3(Number(l.qty)), tanggal: m.date.toISOString().slice(0, 10), saldo: [...b].filter(([, q]) => Math.abs(q) > 0.0005).map(([lid, q]) => ({ lokasi: locName.get(lid) ?? lid, qty: r3(q) })) });
+        }
+      }
       const after = setupAt ? mvs.filter((m) => m.date > setupAt! && m.fromLocationId && !m.toLocationId && !/^(SETUP|REKON)/i.test(refKey(m.ref))).reduce((a, m) => a + Number(m.qty), 0) : 0;
       items.push({
         id: it.id, avgCost: Number(avg.get(it.id) ?? 0), sku: it.sku, name: it.name, type: it.type, active: it.active, usedBy: it.usedBy, flowItem: it.id === d.flowItemId,
         saldo: [...bal].filter(([, q]) => Math.abs(q) > 0.0005).map(([l, q]) => ({ lokasiId: l, lokasi: locName.get(l) ?? l, qty: r3(q) })),
         flows: [...per.values()].map((f) => ({ ...f, masuk: r3(f.masuk), keluar: r3(f.keluar) })).sort((a, b) => b.masuk + b.keluar - (a.masuk + a.keluar)),
+        awal: awalAt ? { tanggal: awalAt.toISOString().slice(0, 10), qty: r3(awalQty) } : null, keluarSebelumAwal: r3(sebelum), keluarSesudahAwal: r3(sesudah), saldoSejakAwal: awalAt ? r3(awalQty - sesudah) : null, pasangan,
         keluarSetelahSetup: r3(after), setupTerakhir: setupAt ? setupAt.toISOString().slice(0, 10) : null,
       });
     }
@@ -67,6 +90,8 @@ export async function diagnosaSinglePackAlur(db: Db): Promise<AlurVariant[]> {
       else if (!tugas.some((t) => t.outputSku === p.sku)) vonis.push(`${p.sku} dipakai Packing tetapi bukan barang keluaran tugas borongan mana pun${tugas.length ? "" : " (tugas Assembling series ini tidak ditemukan)"}: stok tidak pernah bertambah dari hasil`);
     }
     for (const i of items.filter((x) => x.keluarSetelahSetup > 0)) vonis.push(`${i.sku}: setelah penyatuan (${i.setupTerakhir}) masih ada pemakaian ${i.keluarSetelahSetup} pcs ke barang ini${i.flowItem ? "" : " padahal bukan flowItem laporan shift sekarang (BOM / resep / laporan lama masih menunjuk ke sini)"}`);
+    for (const i of items.filter((x) => x.awal && x.keluarSebelumAwal > 0)) vonis.push(`${i.sku}: stok awal ${i.awal!.qty} bertanggal ${i.awal!.tanggal}, tetapi pemakaian ${i.keluarSebelumAwal} pcs tercatat SEBELUM tanggal itu: bila stok awal = hitungan fisik pada tanggal itu, pemakaian sebelumnya terhitung dobel (saldo sejak stok awal ${i.saldoSejakAwal})`);
+    for (const i of items) for (const q of i.pasangan.filter((x) => x.arah === "masuk")) vonis.push(`${i.sku}: penyatuan SETUP memindahkan ${q.qty} pcs KE ${q.sku} "${q.name}" (${q.active ? "aktif" : "nonaktif"}); saldo ${q.sku} sekarang ${q.saldo.map((x) => `${x.lokasi} ${x.qty}`).join(", ") || "0"}`);
     out.push({ variant: d.variant, items, tugas, vonis });
   }
   return out;
@@ -101,4 +126,26 @@ export async function planSinglePackSaldo(db: Db): Promise<{ pindah: PindahSaldo
     for (const t of v.tugas) if (t.outputSku && t.outputSku !== target.sku) peta.push({ variant: v.variant, code: t.code, dari: t.outputSku, ke: target.sku });
   }
   return { pindah, peta, alur };
+}
+
+export type OpnameSP = { variant: ProductVariant; item: ItemAlur; lokasiId: string; lokasi: string; sekarang: number; fisik: number; delta: number; nilai: number };
+
+/**
+ * Opname Single Pack per karakter: saldo gudang barang jadi barang yang dipakai Packing (flowItem) disamakan dengan hitungan fisik.
+ * Selisih = fisik − saldo sekarang; idempoten (dihitung ulang dari saldo). Nilai = selisih × harga rata-rata (jurnal selisih persediaan).
+ */
+export async function planOpnameSinglePack(db: Db, fisik: Partial<Record<ProductVariant, number>>, lokasiId: string): Promise<OpnameSP[]> {
+  const alur = await diagnosaSinglePackAlur(db);
+  const lokasi = (await db.location.findUnique({ where: { id: lokasiId }, select: { name: true } }))?.name ?? lokasiId;
+  const out: OpnameSP[] = [];
+  for (const v of alur) {
+    const f = fisik[v.variant];
+    if (f === undefined) continue;
+    const item = v.items.find((i) => i.flowItem);
+    if (!item) continue;
+    const sekarang = item.saldo.find((x) => x.lokasiId === lokasiId)?.qty ?? 0;
+    const delta = r3(f - sekarang);
+    if (Math.abs(delta) > 0.0005) out.push({ variant: v.variant, item, lokasiId, lokasi, sekarang, fisik: f, delta, nilai: Math.round(delta * item.avgCost) });
+  }
+  return out;
 }

@@ -3,14 +3,13 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { isSinglePackCandidate } from "@/lib/singlePackDiag";
 import { isSinglePackItemName } from "@/lib/singlePackMerge";
-import { diagnosaSinglePackAlur, planSinglePackSaldo } from "@/lib/singlePackAlur";
+import { diagnosaSinglePackAlur, planOpnameSinglePack, planSinglePackSaldo } from "@/lib/singlePackAlur";
+import { recordMovement } from "@/lib/stock";
 
 class Rollback extends Error {}
 const tag = Date.now().toString(36).slice(-5).toUpperCase();
 
-describe("Diagnosis alur Single Pack + koreksi saldo", () => {
-  it("hasil masuk ke barang lain (setoran borongan) sedangkan Packing memakai flowItem: diagnosis menunjuk ketidakcocokan, usulan memindahkan saldo plus ke barang yang minus; tugas dialihkan", async () => {
-    await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+async function setup(tx: Prisma.TransactionClient) {
       const store = await tx.store.findFirstOrThrow();
       const loc = await tx.location.findFirstOrThrow();
       await tx.item.updateMany({ where: { sku: "BJ-SAT-COWOK" }, data: { sku: `OLD-${tag}`, active: false } });
@@ -28,6 +27,17 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
         await tx.product.create({ data: { sku: `MG-P${tag}`, name: "Satuan Single Pack · Cowok", type: "SATUAN", variant: "COWOK", packQty: 1, storeId: store.id, finishedItemId: T.id, familyId: fam!.id } });
       });
       const task = await tx.pieceTask.create({ data: { code: `TG-${tag}`, name: `Assembling Cowok ${tag}`, ratePerPcs: 100n, outputItemId: H.id } });
+  return { T, H, loc, task };
+}
+
+async function inRollback(fn: (tx: Prisma.TransactionClient) => Promise<void>) {
+  await prisma.$transaction(async (tx) => { await fn(tx); throw new Rollback(); }, { timeout: 60000 }).catch((e) => { if (!(e instanceof Rollback)) throw e; });
+}
+
+describe("Diagnosis alur Single Pack + koreksi saldo", () => {
+  it("hasil masuk ke barang lain (setoran borongan) sedangkan Packing memakai flowItem: diagnosis menunjuk ketidakcocokan, usulan memindahkan saldo plus ke barang yang minus; tugas dialihkan", async () => {
+    await inRollback(async (tx) => {
+      const { T, H, loc, task } = await setup(tx);
       await tx.stockMovement.create({ data: { type: "PENGELUARAN", itemId: T.id, fromLocationId: loc.id, qty: 40, createdBy: "t", ref: `LPH:uji${tag}:1` } });
       await tx.stockMovement.create({ data: { type: "PENERIMAAN", itemId: H.id, toLocationId: loc.id, qty: 30, unitCost: 1000, createdBy: "t", ref: `PND:${tag}` } });
 
@@ -41,7 +51,35 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       expect(p).toMatchObject({ qty: 30, sameValue: true });
       expect([p.dari.sku, p.ke.sku]).toEqual([H.sku, T.sku]);
       expect(plan.peta.find((x) => x.code === task.code)).toMatchObject({ dari: H.sku, ke: T.sku });
-      throw new Rollback();
-    }, { timeout: 60000 }).catch((e) => { if (!(e instanceof Rollback)) throw e; });
+    });
+  });
+
+  it("stok awal bertanggal setelah pemakaian (dobel) + pasangan SETUP + opname ke hitungan fisik (idempoten, pratinjau tidak mengubah)", async () => {
+    await inRollback(async (tx) => {
+      const { T, H, loc } = await setup(tx);
+      const now = Date.now();
+      await tx.stockMovement.create({ data: { type: "PENGELUARAN", itemId: T.id, fromLocationId: loc.id, qty: 40, createdBy: "t", ref: `LPH:uji${tag}:1`, date: new Date(now - 86_400_000) } });
+      await tx.stockMovement.create({ data: { type: "PENERIMAAN", itemId: T.id, toLocationId: loc.id, qty: 50, unitCost: 1000, createdBy: "t", ref: `AWAL:${tag}`, date: new Date(now) } });
+      const at = new Date(now - 2 * 86_400_000);
+      await tx.stockMovement.create({ data: { type: "PENYESUAIAN", itemId: T.id, fromLocationId: loc.id, qty: 10, createdBy: "t", ref: "SETUP:SATUKAN-SP", note: "Satukan", date: at } });
+      await tx.stockMovement.create({ data: { type: "PENYESUAIAN", itemId: H.id, toLocationId: loc.id, qty: 10, unitCost: 1000, createdBy: "t", ref: "SETUP:SATUKAN-SP", note: "Satukan", date: at } });
+
+      const v = (await diagnosaSinglePackAlur(tx)).find((x) => x.variant === "COWOK")!;
+      const t = v.items.find((i) => i.sku === T.sku)!;
+      expect(t.awal).toMatchObject({ qty: 50 });
+      expect(t.keluarSebelumAwal).toBe(40);
+      expect(t.saldoSejakAwal).toBe(50);
+      expect(t.pasangan[0]).toMatchObject({ sku: H.sku, arah: "masuk", qty: 10 });
+      expect(v.vonis.join("\n")).toMatch(/terhitung dobel/);
+      expect(v.vonis.join("\n")).toMatch(/memindahkan 10 pcs KE/);
+
+      // saldo sistem T = −10 − 40 + 50 = 0; hitungan fisik 25 → +25
+      const plan = await planOpnameSinglePack(tx, { COWOK: 25 }, loc.id);
+      expect(plan).toHaveLength(1);
+      expect(plan[0]).toMatchObject({ variant: "COWOK", sekarang: 0, fisik: 25, delta: 25, nilai: 25_000 });
+      expect(await tx.stockMovement.count({ where: { ref: "OPN:SP:COWOK" } })).toBe(0); // pratinjau
+      await recordMovement(tx, { type: "PENYESUAIAN", itemId: T.id, fromLocationId: loc.id, qty: 25, increase: true, allowNegative: true, ref: "OPN:SP:COWOK", date: new Date() }, { id: "t", name: "t" });
+      expect(await planOpnameSinglePack(tx, { COWOK: 25 }, loc.id)).toHaveLength(0); // idempoten
+    });
   });
 });
