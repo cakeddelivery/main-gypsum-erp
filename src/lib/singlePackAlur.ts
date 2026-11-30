@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient, ProductVariant } from "@prisma/client";
 import { diagnoseSinglePack } from "./singlePackDiag";
 import { SINGLE_PACK_VARIANTS } from "./singlePackFix";
+import { locationOfType, locationSettings } from "./stock";
 
 /**
  * Diagnosis READ-ONLY alur Single Pack per series: barang mana yang MENERIMA hasil (masuk), barang mana yang DIPAKAI Packing (keluar),
@@ -128,24 +129,40 @@ export async function planSinglePackSaldo(db: Db): Promise<{ pindah: PindahSaldo
   return { pindah, peta, alur };
 }
 
-export type OpnameSP = { variant: ProductVariant; item: ItemAlur; lokasiId: string; lokasi: string; sekarang: number; fisik: number; delta: number; nilai: number };
+export type OpnameSP = {
+  variant: ProductVariant; item: ItemAlur; /** Lokasi benar menurut jenis barang (locationOfType); penyesuaian dibukukan di sini */ lokasiId: string; lokasi: string;
+  /** TOTAL semua gudang (bahan + setengah jadi + barang jadi), bukan satu lokasi */ sekarang: number; fisik: number; delta: number; nilai: number;
+  /** Saldo per gudang (hanya yang tidak nol) */ gudang: { lokasiId: string; lokasi: string; qty: number }[];
+  /** Saldo di gudang BUKAN lokasi benar: stok terbelah, jalankan koreksi:lokasi-stok dulu sebelum opname disimpan */ terbelah: boolean;
+  /** Saldo titik borongan / driver / divisi (tidak dihitung dalam total gudang) */ titik: number };
+export type OpnameCek = { variant: ProductVariant; item: ItemAlur; sekarang: number; fisik: number; terbelah: boolean; gudang: { lokasi: string; qty: number }[] };
 
 /**
- * Opname Single Pack per karakter: saldo gudang barang jadi barang yang dipakai Packing (flowItem) disamakan dengan hitungan fisik.
- * Selisih = fisik − saldo sekarang; idempoten (dihitung ulang dari saldo). Nilai = selisih × harga rata-rata (jurnal selisih persediaan).
+ * Opname Single Pack per karakter: TOTAL saldo semua gudang barang yang dipakai Packing (flowItem) disamakan dengan hitungan fisik; penyesuaian
+ * dibukukan di lokasi yang benar menurut jenis barang. Bila total sudah = fisik tidak ada baris (walau saldo terbelah antar gudang: itu urusan koreksi:lokasi-stok).
+ * Selisih = fisik − total sekarang; idempoten (dihitung ulang dari saldo). Nilai = selisih × harga rata-rata (jurnal selisih persediaan).
+ * `cek` (opsional) diisi semua seri yang dihitung (termasuk yang sudah sama) agar pratinjau bisa menjelaskan kenapa tidak ada penyesuaian.
  */
-export async function planOpnameSinglePack(db: Db, fisik: Partial<Record<ProductVariant, number>>, lokasiId: string): Promise<OpnameSP[]> {
+export async function planOpnameSinglePack(db: Db, fisik: Partial<Record<ProductVariant, number>>, cek?: OpnameCek[]): Promise<OpnameSP[]> {
   const alur = await diagnosaSinglePackAlur(db);
-  const lokasi = (await db.location.findUnique({ where: { id: lokasiId }, select: { name: true } }))?.name ?? lokasiId;
+  const locs = await locationSettings(db as never);
+  const wh = new Set([locs.raw, locs.wip, locs.finished].filter((x): x is string => !!x));
   const out: OpnameSP[] = [];
   for (const v of alur) {
     const f = fisik[v.variant];
     if (f === undefined) continue;
     const item = v.items.find((i) => i.flowItem);
     if (!item) continue;
-    const sekarang = item.saldo.find((x) => x.lokasiId === lokasiId)?.qty ?? 0;
+    const canon = locationOfType(item.type, locs);
+    if (!canon) continue;
+    const lokasi = (await db.location.findUnique({ where: { id: canon }, select: { name: true } }))?.name ?? canon;
+    const gudang = item.saldo.filter((x) => wh.has(x.lokasiId) && Math.abs(x.qty) > 0.0005);
+    const sekarang = r3(gudang.reduce((a, x) => a + x.qty, 0));
+    const titik = r3(item.saldo.filter((x) => !wh.has(x.lokasiId)).reduce((a, x) => a + x.qty, 0));
+    const terbelah = gudang.some((x) => x.lokasiId !== canon);
     const delta = r3(f - sekarang);
-    if (Math.abs(delta) > 0.0005) out.push({ variant: v.variant, item, lokasiId, lokasi, sekarang, fisik: f, delta, nilai: Math.round(delta * item.avgCost) });
+    cek?.push({ variant: v.variant, item, sekarang, fisik: f, terbelah, gudang: gudang.map((x) => ({ lokasi: x.lokasi, qty: x.qty })) });
+    if (Math.abs(delta) > 0.0005) out.push({ variant: v.variant, item, lokasiId: canon, lokasi, sekarang, fisik: f, delta, nilai: Math.round(delta * item.avgCost), gudang, terbelah, titik });
   }
   return out;
 }

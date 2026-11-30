@@ -5,6 +5,7 @@ import { COA, postJournal } from "./accounting";
 import { audit } from "./audit";
 import { lockKey } from "./actionToken";
 import { INVENTORY_COA, StockError, locationSettings, recordMovement } from "./stock";
+import { ikutiPerubahanTipe } from "./itemTypeChange";
 import { categoryPrefixOf, itemCategories } from "./itemCategories";
 
 export * from "./itemCatalog";
@@ -109,8 +110,11 @@ export async function saveItemRecord(input: ItemInput, actor: Actor) {
     if (input.id) {
       const sku = input.sku?.trim().toUpperCase();
       if (!sku || sku.length < 2) throw new StockError("Kode item wajib diisi");
+      const before = await tx.item.findUniqueOrThrow({ where: { id: input.id }, select: { type: true } });
       const it = await tx.item.update({ where: { id: input.id }, data: { ...data, sku, active: input.active ?? true } });
-      await audit(actor, "ITEM_DIUBAH", "Item", it.id, data, tx);
+      await audit(actor, "ITEM_DIUBAH", "Item", it.id, { ...data, tipeLama: before.type !== data.type ? before.type : undefined }, tx);
+      // Ganti jenis: stok ikut pindah gudang + akun persediaan direklas (tanpa ini saldo terbelah antar gudang saat laporan shift direvisi)
+      if (before.type !== data.type) await ikutiPerubahanTipe(tx, it, before.type, data.type, actor);
       const m = input.manualCost;
       if (m) {
         if (!(m.qty > 0) || m.price < 0) throw new StockError("Harga pembelian & quantity tidak valid");

@@ -3,6 +3,7 @@ import type { Prisma, ProductVariant } from "@prisma/client";
 import { prisma } from "./db";
 import { COA, postJournal, reverseJournal, reversalDate } from "./accounting";
 import { locationSettings, recordMovement, reverseMovementsByRef, usageAccountCode } from "./stock";
+import { satukanLokasiBarang } from "./lokasiStok";
 import { applyOwnOverhead, overheadCreditLines } from "./overheadFullCost";
 import { isTemplate, plannedFlow, shiftEndAt, type FlowStep, type WorkData } from "./shiftReport";
 
@@ -199,6 +200,9 @@ export async function postShiftWork(reportId: string, actor: Actor, now: Date = 
         ],
       });
     }
+    // REVISI: pembalikan versi lama memakai lokasi lama, posting baru memakai lokasi menurut jenis barang SEKARANG. Bila jenis barang berubah di antaranya
+    // (mis. Single Pack barang jadi → setengah jadi) saldo terbelah antar gudang; satukan ke lokasi yang benar (TRANSFER, total & nilai tetap)
+    if (workPostedVersion > 0) await satukanLokasiBarang(tx, [...new Set(itemIds)], actor);
     await tx.shiftReport.update({ where: { id: r.id }, data: { workPostedVersion: v } });
   }, { timeout: 60000 });
   return { posted };

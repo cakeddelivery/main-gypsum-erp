@@ -4,7 +4,8 @@ import { prisma } from "@/lib/db";
 import { isSinglePackCandidate } from "@/lib/singlePackDiag";
 import { isSinglePackItemName } from "@/lib/singlePackMerge";
 import { diagnosaSinglePackAlur, fisikDariLaporan, planOpnameSinglePack, planSinglePackSaldo } from "@/lib/singlePackAlur";
-import { recordMovement } from "@/lib/stock";
+import { locationSettings, recordMovement } from "@/lib/stock";
+import { satukanLokasiBarang } from "@/lib/lokasiStok";
 import { resultItems } from "@/lib/shiftResultCount";
 import { diagnosaLaporanStok } from "@/lib/diagnosaLaporanStok";
 
@@ -58,7 +59,8 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
 
   it("stok awal bertanggal setelah pemakaian (dobel) + pasangan SETUP + opname ke hitungan fisik (idempoten, pratinjau tidak mengubah)", async () => {
     await inRollback(async (tx) => {
-      const { T, H, loc } = await setup(tx);
+      const { T, H } = await setup(tx);
+      const loc = { id: (await locationSettings(tx)).finished! }; // lokasi benar barang jadi
       const now = Date.now();
       await tx.stockMovement.create({ data: { type: "PENGELUARAN", itemId: T.id, fromLocationId: loc.id, qty: 40, createdBy: "t", ref: `LPH:uji${tag}:1`, date: new Date(now - 86_400_000) } });
       await tx.stockMovement.create({ data: { type: "PENERIMAAN", itemId: T.id, toLocationId: loc.id, qty: 50, unitCost: 1000, createdBy: "t", ref: `AWAL:${tag}`, date: new Date(now) } });
@@ -76,12 +78,12 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       expect(v.vonis.join("\n")).toMatch(/memindahkan 10 pcs KE/);
 
       // saldo sistem T = −10 − 40 + 50 = 0; hitungan fisik 25 → +25
-      const plan = await planOpnameSinglePack(tx, { COWOK: 25 }, loc.id);
+      const plan = await planOpnameSinglePack(tx, { COWOK: 25 });
       expect(plan).toHaveLength(1);
       expect(plan[0]).toMatchObject({ variant: "COWOK", sekarang: 0, fisik: 25, delta: 25, nilai: 25_000 });
       expect(await tx.stockMovement.count({ where: { ref: "OPN:SP:COWOK" } })).toBe(0); // pratinjau
       await recordMovement(tx, { type: "PENYESUAIAN", itemId: T.id, fromLocationId: loc.id, qty: 25, increase: true, allowNegative: true, ref: "OPN:SP:COWOK", date: new Date() }, { id: "t", name: "t" });
-      expect(await planOpnameSinglePack(tx, { COWOK: 25 }, loc.id)).toHaveLength(0); // idempoten
+      expect(await planOpnameSinglePack(tx, { COWOK: 25 })).toHaveLength(0); // idempoten
     });
   });
 
@@ -118,6 +120,30 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       expect(r.tanggal).toBe("3950-05-01");
       expect(r.hasil.find((h) => h.sku === T.sku)?.qty).toBe(321);
       expect(r.singlePack.find((x) => x.sku === T.sku)).toMatchObject({ diminta: true, qtyHasil: 321, qtyStockCount: 321 });
+    });
+  });
+  it("opname membandingkan TOTAL gudang: stok terbelah (GBJ + WIP minus) yang totalnya sudah = fisik tidak disentuh; selisih ditolak bila terbelah; satukan lokasi menyatukan", async () => {
+    await inRollback(async (tx) => {
+      const { T } = await setup(tx);
+      const locs = await locationSettings(tx);
+      const fin = locs.finished!, wip = locs.wip!;
+      await tx.item.update({ where: { id: T.id }, data: { type: "BARANG_DALAM_PROSES" } }); // jenis berubah: lokasi benar = gudang setengah jadi
+      const mv = (qty: number, to: string | null, from: string | null, ref: string) => tx.stockMovement.create({ data: { type: "PENYESUAIAN", itemId: T.id, toLocationId: to, fromLocationId: from, qty, unitCost: 1000, createdBy: "t", ref, date: new Date() } });
+      await mv(654, fin, null, `AWAL:${tag}`); // GBJ +654
+      await mv(577, null, wip, `LPH:uji${tag}:2`); // WIP −577 → total 77
+      // total 77 = fisik 77: tidak ada penyesuaian walau terbelah
+      const cek: Parameters<typeof planOpnameSinglePack>[2] = [];
+      expect(await planOpnameSinglePack(tx, { COWOK: 77 }, cek)).toHaveLength(0);
+      expect(cek![0]).toMatchObject({ sekarang: 77, terbelah: true });
+      // fisik 60 → selisih −17 dihitung dari TOTAL (bukan saldo GBJ 654), dibukukan di lokasi benar (WIP), ditandai terbelah
+      const p = await planOpnameSinglePack(tx, { COWOK: 60 });
+      expect(p).toHaveLength(1);
+      expect(p[0]).toMatchObject({ sekarang: 77, delta: -17, lokasiId: wip, terbelah: true });
+      // satukan: GBJ 654 → WIP, total tetap 77, tidak terbelah lagi
+      await satukanLokasiBarang(tx, [T.id], { id: "t", name: "t" });
+      const after = await planOpnameSinglePack(tx, { COWOK: 60 });
+      expect(after[0]).toMatchObject({ sekarang: 77, delta: -17, terbelah: false });
+      expect(after[0].gudang).toEqual([expect.objectContaining({ lokasiId: wip, qty: 77 })]);
     });
   });
 });
