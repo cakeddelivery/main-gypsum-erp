@@ -2,6 +2,7 @@ import { divisionLocationId, isKering } from "./ambilStok";
 import { Prisma, type ItemType } from "@prisma/client";
 import { prisma } from "./db";
 import { fmtDay } from "./time";
+import { satukanLokasiBarang } from "./lokasiStok";
 import { locationSettings, qtyAt, recordMovement } from "./stock";
 import { VARIANTS, shiftEndAt, type WorkData } from "./shiftReport";
 import { flowEnabled, flowEnabledOn, flowItem } from "./shiftReportFlow";
@@ -190,6 +191,8 @@ export async function applyResultCount(reportId: string, actor: Actor, now: Date
       }, actor);
       n++;
     }
+    // Revisi hitungan: bila jenis barang berubah sejak hitungan pertama, saldo bisa terbelah antar gudang; satukan ke lokasi yang benar (total tetap)
+    if (prev.size) await satukanLokasiBarang(tx, items.map((i) => i.id), actor);
     await tx.shiftReport.update({ where: { id: r.id }, data: { resultApplied: [...snapshot].map(([itemId, qty]) => ({ itemId, qty })) as unknown as Prisma.InputJsonValue } });
   }, { timeout: 30000 });
   return { adjusted: n };

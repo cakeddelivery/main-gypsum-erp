@@ -13,7 +13,7 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export type LokasiSaldo = { id: string; lokasi: string; qty: number; gudang: boolean };
 export type LokasiUsulan = { fromId: string; toId: string; from: string; to: string; qty: number };
-export type PlanOpsi = { /** Tutup saldo minus di gudang dari saldo PLUS titik borongan / driver (barang yang sama): TRANSFER titik → gudang sebesar minusnya */ titik?: boolean };
+export type PlanOpsi = { /** Hanya barang ini (mis. barang yang baru diposting laporan shift) */ itemIds?: string[]; /** Tutup saldo minus di gudang dari saldo PLUS titik borongan / driver (barang yang sama): TRANSFER titik → gudang sebesar minusnya */ titik?: boolean };
 export type LokasiRow = { itemId: string; sku: string; name: string; type: string; avgCost: number; canonical: string | null; saldo: LokasiSaldo[]; total: number; usulan: LokasiUsulan[]; negatif: boolean };
 
 export async function planLokasiStok(db: Db, opsi: PlanOpsi = {}): Promise<LokasiRow[]> {
@@ -21,7 +21,7 @@ export async function planLokasiStok(db: Db, opsi: PlanOpsi = {}): Promise<Lokas
   const borongan = opsi.titik ? await boronganLocationIds(db) : new Set<string>();
   const wh = new Set([locs.raw, locs.wip, locs.finished].filter((x): x is string => !!x));
   const names = new Map((await db.location.findMany({ select: { id: true, name: true } })).map((l) => [l.id, l.name]));
-  const mvs = await db.stockMovement.findMany({ select: { itemId: true, qty: true, fromLocationId: true, toLocationId: true } });
+  const mvs = await db.stockMovement.findMany({ ...(opsi.itemIds ? { where: { itemId: { in: opsi.itemIds } } } : {}), select: { itemId: true, qty: true, fromLocationId: true, toLocationId: true } });
   const bal = new Map<string, Map<string, number>>();
   const add = (i: string, l: string, q: number) => { const m = bal.get(i) ?? new Map<string, number>(); m.set(l, (m.get(l) ?? 0) + q); bal.set(i, m); };
   for (const m of mvs) { const q = Number(m.qty); if (m.toLocationId) add(m.itemId, m.toLocationId, q); if (m.fromLocationId) add(m.itemId, m.fromLocationId, -q); }
@@ -56,6 +56,23 @@ export async function planLokasiStok(db: Db, opsi: PlanOpsi = {}): Promise<Lokas
     if (usulan.length || negatif) rows.push({ itemId: it.id, sku: it.sku, name: it.name, type: it.type, avgCost: Number(it.avgCost), canonical: canon ? names.get(canon) ?? canon : null, saldo, total, usulan, negatif });
   }
   return rows.sort((a, b) => a.type.localeCompare(b.type) || a.sku.localeCompare(b.sku));
+}
+
+/**
+ * Satukan lokasi barang tertentu di dalam transaksi yang sedang berjalan (TRANSFER antar gudang, total & nilai tetap, tanpa jurnal).
+ * Dipakai setelah REVISI laporan shift: pembalikan posting lama memakai lokasi LAMA, posting baru memakai lokasi menurut jenis barang SEKARANG;
+ * bila jenis barang berubah di antaranya, saldo terbelah antar gudang (mis. +577 di gudang barang jadi, −577 di gudang setengah jadi).
+ */
+export async function satukanLokasiBarang(tx: Prisma.TransactionClient, itemIds: string[], actor: { id: string; name: string }, ref = "REKON:LOKASI-REVISI") {
+  if (!itemIds.length) return 0;
+  const rows = await planLokasiStok(tx, { itemIds });
+  let n = 0;
+  for (const r of rows) for (const u of r.usulan) {
+    if (!(u.qty > EPS)) continue;
+    await recordMovement(tx, { type: "TRANSFER", itemId: r.itemId, qty: u.qty, fromLocationId: u.fromId, toLocationId: u.toId, allowNegative: true, ref: `${ref}:${r.sku}`, note: `Satukan lokasi setelah revisi laporan: ${u.from} → ${u.to}`, date: new Date() }, actor);
+    n++;
+  }
+  return n;
 }
 
 export async function koreksiLokasiStok(db: PrismaClient, apply: boolean, opt: { onlySku?: (sku: string) => boolean } & PlanOpsi = {}) {
