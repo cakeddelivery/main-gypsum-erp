@@ -1,4 +1,5 @@
 "use server";
+import { DIJUAL_WHERE } from "@/lib/itemCatalog";
 import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { action, int, optStr, str, FieldError } from "@/lib/action";
@@ -270,8 +271,8 @@ export const mapSkuAction = action(
       return "Ditandai sebagai Extra Packing";
     }
     const itemId = str(fd, "itemId");
-    const item = await prisma.item.findUnique({ where: { id: itemId }, select: { type: true } });
-    if (!item || item.type !== "BARANG_JADI") throw new InvoiceError("Pilih produk jadi ERP");
+    const item = await prisma.item.findFirst({ where: { id: itemId, ...DIJUAL_WHERE }, select: { type: true } });
+    if (!item) throw new InvoiceError("Pilih produk jadi ERP");
     await prisma.marketplaceSkuClass.deleteMany({ where: { key } });
     await prisma.marketplaceSkuMap.upsert({ where: { key }, create: { key, itemId, updatedBy: user.name }, update: { itemId, updatedBy: user.name } });
     await audit(user, "MARKETPLACE_SKU_PETA", "MarketplaceSkuMap", key, { itemId });

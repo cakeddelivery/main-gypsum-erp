@@ -174,7 +174,7 @@ export async function postShiftWork(reportId: string, actor: Actor, now: Date = 
         }
       } else {
         const fb = costs.get(itemId) ?? 0;
-        await recordMovement(tx, { type: "PENGELUARAN", itemId, qty: s.qty, fromLocationId: loc, allowNegative: true, fallbackUnitCost: fb > 0 ? { value: fb, note: "harga pokok dari resep" } : null, ref, note, date: at }, actor);
+        await recordMovement(tx, { type: "PENGELUARAN", itemId, qty: s.qty, fromLocationId: loc, allowNegative: true, hpp: itemTypes.get(itemId) === "BARANG_DALAM_PROSES", fallbackUnitCost: fb > 0 ? { value: fb, note: "harga pokok dari resep" } : null, ref, note, date: at }, actor);
       }
       posted++;
     }

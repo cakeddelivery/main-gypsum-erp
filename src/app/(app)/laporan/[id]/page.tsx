@@ -17,7 +17,7 @@ import { lpgTotalAset, previousLpg, storedLpg } from "@/lib/lpg";
 import { usageCheck } from "@/lib/usageStandard";
 import { isSampleTemplate, storedSamples, SAMPLE_PLATFORMS } from "@/lib/affiliateSample";
 import { ambilRecapLines } from "@/lib/ambilStok";
-import { RESULT_TITLE, resultCountStatus, resultItems, resultValues } from "@/lib/shiftResultCount";
+import { RESULT_TITLE, resultCountStatus, resultItems, resultValues, singlePackItemIds } from "@/lib/shiftResultCount";
 import { resultPlaces } from "@/lib/resultCountGroups";
 import { divisionPendingReturns } from "@/lib/borongan";
 import { confirmReturnForReport } from "../actions";
@@ -104,6 +104,8 @@ export default async function ReportDetail({ params, searchParams }: { params: P
   const [rItems, rv] = await Promise.all([resultItems(r.divisionId), resultValues(work, r.division.reportTemplate)]);
   // Tahap "Stok jadi": hanya barang milik divisi ini, dikelompokkan produk induk → paket → series
   const places = await resultPlaces(rItems);
+  // Single Pack bertipe setengah jadi tetap DIHITUNG FISIK oleh Packing (bawaan 0 + konfirmasi "yakin habis?", bukan stok sistem)
+  const spIds = template === "PACKING" ? new Set(await singlePackItemIds(prisma)) : new Set<string>();
   // Stok sistem per kolom hitung (untuk bagian "stok 0 opsional" & konfirmasi 0 yang tak tersentuh)
   const locs = await locationSettings(prisma);
   const divLoc = await divisionLocationId(prisma, r.division.reportTemplate);
@@ -197,7 +199,7 @@ export default async function ReportDetail({ params, searchParams }: { params: P
                   catalogs={catalogs}
                   mixDefault={mixDefault}
                   systemQty={systemQty}
-                  jadiKeys={rItems.filter((i) => i.type === "BARANG_JADI").map((i) => i.id)}
+                  jadiKeys={rItems.filter((i) => i.type === "BARANG_JADI" || spIds.has(i.id)).map((i) => i.id)}
                   resultCount={[...rItems].sort((a, b) => (places.get(a.id)?.order ?? 0) - (places.get(b.id)?.order ?? 0)).map((i) => { const pl = places.get(i.id); return { key: i.id, label: i.name, unit: i.unit, qty: rv[i.id] ?? null, limit: Number(i.minStock), group: pl?.group, sub: pl?.sub, col: pl?.col }; })}
                   flow={flowOn && template ? flow : null}
                   sent={r.workPostedVersion > 0 || r.status !== "DRAFT"}
