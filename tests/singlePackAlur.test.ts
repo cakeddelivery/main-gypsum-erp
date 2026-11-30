@@ -111,6 +111,9 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       const lain = await tx.division.findFirstOrThrow({ where: { reportTemplate: { not: "PACKING" } } });
       expect((await resultItems(pck.id, tx)).map((i) => i.id)).toContain(T.id);
       expect((await resultItems(lain.id, tx)).map((i) => i.id)).not.toContain(T.id);
+      // Jenis setengah jadi (keputusan owner): form Packing tetap memintanya, dan ia bukan barang divisi lain
+      await tx.item.update({ where: { id: T.id }, data: { type: "BARANG_DALAM_PROSES" } });
+      expect((await resultItems(pck.id, tx)).find((i) => i.id === T.id)?.type).toBe("BARANG_DALAM_PROSES");
 
       const sh = await tx.shift.findFirstOrThrow();
       await tx.shiftReport.create({ data: { date: new Date("3950-05-01T00:00:00Z"), shiftId: sh.id, divisionId: pck.id, status: "TERKIRIM", createdBy: "uji", work: { _hasil: { [T.id]: 321 } }, stockCount: [{ itemId: T.id, name: "x", unit: "pcs", limit: 0, qty: 321 }] } });

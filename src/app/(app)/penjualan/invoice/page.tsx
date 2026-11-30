@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DIJUAL_WHERE } from "@/lib/itemCatalog";
 import { requirePerm } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { idr } from "@/lib/money";
@@ -22,7 +23,7 @@ export default async function InvoicePage() {
   const [stores, items, prices] = canManage
     ? await Promise.all([
         prisma.store.findMany({ where: { active: true, code: { in: ["MG", "DL"] } }, orderBy: { code: "asc" }, select: { id: true, name: true, code: true } }),
-        prisma.item.findMany({ where: { active: true, type: "BARANG_JADI" }, orderBy: { name: "asc" }, select: { id: true, name: true, unit: true } }),
+        prisma.item.findMany({ where: { active: true, ...DIJUAL_WHERE }, orderBy: { name: "asc" }, select: { id: true, name: true, unit: true } }),
         channelPrices(),
       ])
     : [[], [], {}];

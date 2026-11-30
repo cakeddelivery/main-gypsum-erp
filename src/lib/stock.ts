@@ -308,12 +308,13 @@ export async function recordMovement(tx: Tx, m: MoveInput, actor: Actor) {
   if (value > 0 && !m.noJournal && (m.type === "PENYESUAIAN" || m.type === "PENGELUARAN")) {
     const inv = INVENTORY_COA[item.type];
     const inc = m.type === "PENYESUAIAN" && m.increase;
-    const toHpp = item.type === "BARANG_JADI" && !inc && (m.type === "PENGELUARAN" || m.hpp);
+    // Setengah jadi yang dijual (Single Pack) ikut ke HPP bila pemanggil menandai hpp: true; persediaannya tetap akun jenisnya (1-1402)
+    const toHpp = !inc && ((item.type === "BARANG_JADI" && (m.type === "PENGELUARAN" || m.hpp)) || (item.type === "BARANG_DALAM_PROSES" && !!m.hpp && m.type === "PENGELUARAN"));
     const other = toHpp ? COA.HPP : m.usage && m.type === "PENYESUAIAN" ? await usageAccountCode(tx) : m.expenseCode ?? COA.BEBAN_SELISIH_PERSEDIAAN;
     const j = await postJournal(tx, {
       date: mv.date,
       storeId: await defaultStore(tx),
-      description: `${m.expenseCode ? "Reject produksi" : m.hpp && !inc ? "Barang terjual (opname)" : m.usage ? "Pemakaian bahan (laporan shift)" : MOVEMENT_LABEL[m.type]} ${item.sku} ${item.name} × ${m.qty}${costNote}`,
+      description: `${m.expenseCode ? "Reject produksi" : m.hpp && !inc && m.type === "PENYESUAIAN" ? "Barang terjual (opname)" : m.usage ? "Pemakaian bahan (laporan shift)" : MOVEMENT_LABEL[m.type]} ${item.sku} ${item.name} × ${m.qty}${costNote}`,
       source: "STOK",
       sourceId: mv.id,
       actor,

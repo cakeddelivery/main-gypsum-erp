@@ -5,7 +5,8 @@ import { nextNumber } from "./numbering";
 import { autoCode } from "./codes";
 import { audit } from "./audit";
 import { lockKey } from "./actionToken";
-import { locationSettings, qtyAt, recordMovement, StockError } from "./stock";
+import { locationOfType, locationSettings, qtyAt, recordMovement, StockError } from "./stock";
+import { dapatDijual } from "./itemCatalog";
 import { recipeMaterialCost } from "./hpp";
 
 type Tx = Prisma.TransactionClient;
@@ -97,13 +98,16 @@ export async function createSale(input: SaleInput, actor: Actor) {
     await assertPeriodOpen(tx, input.date);
     const customer = await resolveCustomer(tx, input, actor);
     const customerName = customer?.name ?? WALK_IN;
-    const { finished } = await locationSettings(tx);
+    const locs = await locationSettings(tx);
+    const { finished } = locs;
     if (!finished) throw new StockError("Lokasi gudang barang jadi belum diatur di Pengaturan");
-    const items = await tx.item.findMany({ where: { id: { in: t.rows.map((l) => l.itemId) } } });
+    const items = await tx.item.findMany({ where: { id: { in: t.rows.map((l) => l.itemId) } }, include: { product: { select: { id: true } } } });
     for (const l of t.rows) {
       const it = items.find((i) => i.id === l.itemId);
       if (!it) throw new StockError("Barang tidak ditemukan");
-      if (it.type !== "BARANG_JADI") throw new StockError(`${it.name} bukan produk jadi`);
+      if (!dapatDijual(it)) throw new StockError(`${it.name} bukan produk jadi`);
+      // Single Pack bertipe setengah jadi: stok dikurangi dari gudang setengah jadi (lokasi menurut jenis barang)
+      if (!locationOfType(it.type, locs)) throw new StockError(`Lokasi gudang ${it.name} belum diatur di Pengaturan`);
     }
     const number = await nextNumber(tx, "JUAL", input.date);
     const bank = t.paid > 0 ? await tx.bankAccount.findUniqueOrThrow({ where: { id: input.bankAccountId! } }) : null;
@@ -129,7 +133,7 @@ export async function createSale(input: SaleInput, actor: Actor) {
       const it = items.find((i) => i.id === l.itemId)!;
       // Harga pokok rata-rata masih 0 (produksi belum diinput): cadangan dari resep produk, agar HPP tidak Rp0
       const fallbackUnitCost = Number(it.avgCost) > 0 ? null : { value: await recipeMaterialCost(l.itemId), note: "harga pokok dari resep" };
-      const mv = await recordMovement(tx, { type: "PENGELUARAN", itemId: l.itemId, qty: l.qty, fromLocationId: finished, ref: number, note: `Penjualan ${customerName}`, date: input.date, allowNegative: true, fallbackUnitCost }, actor);
+      const mv = await recordMovement(tx, { type: "PENGELUARAN", itemId: l.itemId, qty: l.qty, fromLocationId: locationOfType(it.type, locs)!, ref: number, note: `Penjualan ${customerName}`, date: input.date, allowNegative: true, hpp: true, fallbackUnitCost }, actor);
       const unitCost = Number(mv.unitCost);
       hpp += Math.round(l.qty * unitCost);
       await tx.saleLine.create({ data: { saleId: sale.id, itemId: l.itemId, qty: l.qty, price: BigInt(Math.round(l.price)), amount: BigInt(l.amount), unitCost: BigInt(unitCost) } });

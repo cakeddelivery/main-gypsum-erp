@@ -1,4 +1,5 @@
 import { prisma } from "./db";
+import { DIJUAL_WHERE } from "./itemCatalog";
 import { createSale, offlinePrices, paySale, saleTotals, WALK_IN } from "./sales";
 import { StockError } from "./stock";
 import { saveProof } from "./storage";
@@ -155,7 +156,7 @@ const newSale: FlowDef = {
         };
       }
       case "item": {
-        const its = await prisma.item.findMany({ where: { active: true, type: "BARANG_JADI" }, orderBy: { name: "asc" }, skip: page * PAGE, take: PAGE + 1 });
+        const its = await prisma.item.findMany({ where: { active: true, ...DIJUAL_WHERE }, orderBy: { name: "asc" }, skip: page * PAGE, take: PAGE + 1 });
         return {
           text: `${head}\n\nPilih produk, atau ✍️ ketik nama/kode produk untuk mencari:`,
           buttons: [...chunk(its.slice(0, PAGE).map((x) => ({ text: x.name.slice(0, 30), callback_data: `f:${x.id}` })), 2), ...pager(page, its.length > PAGE), ...(lines.length ? [[{ text: "Selesai ➡", callback_data: "f:done" }]] : []), cancelRow],
@@ -243,7 +244,7 @@ const newSale: FlowDef = {
         if (fromText) {
           const q = v.trim();
           if (q.length < 2) return "Ketik minimal 2 huruf nama produk";
-          const its = await prisma.item.findMany({ where: { active: true, type: "BARANG_JADI", OR: [{ name: { contains: q, mode: "insensitive" } }, { sku: { contains: q, mode: "insensitive" } }] }, orderBy: { name: "asc" }, take: 10 });
+          const its = await prisma.item.findMany({ where: { active: true, AND: [DIJUAL_WHERE, { OR: [{ name: { contains: q, mode: "insensitive" } }, { sku: { contains: q, mode: "insensitive" } }] }] }, orderBy: { name: "asc" }, take: 10 });
           if (!its.length) return `Tidak ada produk yang cocok dengan "${q.slice(0, 30)}". Ketik nama lain.`;
           return { text: `${HEAD}\nHasil pencarian "${esc(q.slice(0, 30))}":`, buttons: [...its.map((x) => [{ text: `${x.name} (${x.unit})`.slice(0, 50), callback_data: `f:${x.id}` }]), [{ text: "🔎 Daftar produk", callback_data: "f:again" }], cancelRow] };
         }
@@ -254,7 +255,7 @@ const newSale: FlowDef = {
           return null;
         }
         const it = await prisma.item.findUnique({ where: { id: v } });
-        if (!it || it.type !== "BARANG_JADI") return "Produk tidak ditemukan";
+        if (!it || !(await prisma.item.findFirst({ where: { id: it.id, ...DIJUAL_WHERE }, select: { id: true } }))) return "Produk tidak ditemukan";
         d.itemId = it.id;
         d.itemName = it.name;
         d.unit = it.unit;

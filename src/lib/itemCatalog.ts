@@ -1,4 +1,11 @@
-import type { ItemType } from "@prisma/client";
+import type { ItemType, Prisma } from "@prisma/client";
+
+/**
+ * Barang yang boleh DIJUAL (penjualan manual, bot, invoice, peta SKU marketplace): produk jadi, ditambah barang setengah jadi yang
+ * menjadi barang produk katalog (Single Pack bertipe setengah jadi tetap dijual satuan / jadi komponen paket).
+ */
+export const DIJUAL_WHERE: Prisma.ItemWhereInput = { OR: [{ type: "BARANG_JADI" }, { type: "BARANG_DALAM_PROSES", product: { isNot: null } }] };
+export const dapatDijual = (it: { type: ItemType | string; product?: unknown | null }, adaProduk = !!it.product) => it.type === "BARANG_JADI" || (it.type === "BARANG_DALAM_PROSES" && adaProduk);
 
 /** Satuan beli / satuan stok (permintaan owner 30/10/2026) */
 export const PURCHASE_UNITS = [

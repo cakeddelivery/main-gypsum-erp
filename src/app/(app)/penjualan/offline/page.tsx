@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DIJUAL_WHERE } from "@/lib/itemCatalog";
 import type { Prisma } from "@prisma/client";
 import { requirePerm } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -43,7 +44,7 @@ export default async function PenjualanPage({ searchParams }: { searchParams: Pr
   const [rows, open, items, customers, banks, stores, defStore, prices, locs] = await Promise.all([
     prisma.sale.findMany({ where, include: { lines: { include: { item: true } } }, orderBy: [{ date: "desc" }, { number: "desc" }], take: 500 }),
     prisma.sale.findMany({ where: { cancelledAt: null }, select: { total: true, paid: true, dueDate: true } }),
-    canManage ? prisma.item.findMany({ where: { active: true, type: "BARANG_JADI" }, orderBy: { name: "asc" } }) : [],
+    canManage ? prisma.item.findMany({ where: { active: true, ...DIJUAL_WHERE }, orderBy: { name: "asc" } }) : [],
     canManage ? prisma.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     canManage ? prisma.bankAccount.findMany({ where: { active: true, marketplace: false }, orderBy: { code: "asc" } }) : [],
     prisma.store.findMany({ where: { active: true }, orderBy: { code: "asc" } }),

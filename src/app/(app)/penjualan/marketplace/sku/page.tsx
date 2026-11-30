@@ -1,4 +1,5 @@
 import { requirePerm } from "@/lib/auth";
+import { DIJUAL_WHERE } from "@/lib/itemCatalog";
 import { prisma } from "@/lib/db";
 import { skuOverview } from "@/lib/marketplace/report";
 import { groupOf, suggestProducts, type SuggestOption } from "@/lib/marketplace/skuSuggest";
@@ -30,7 +31,7 @@ export default async function SkuPage({ searchParams }: { searchParams: Promise<
   const [rows, itemRows, stores] = await Promise.all([
     skuOverview(),
     prisma.item.findMany({
-      where: { active: true, type: "BARANG_JADI" }, orderBy: { name: "asc" },
+      where: { active: true, ...DIJUAL_WHERE }, orderBy: { name: "asc" },
       select: { id: true, name: true, sku: true, product: { select: { store: { select: { code: true } }, family: { select: { name: true } }, variantValues: { select: { option: { select: { name: true } } } } } } },
     }),
     prisma.store.findMany({ where: { active: true, code: { in: ["MG", "DL"] } }, orderBy: { code: "asc" }, select: { id: true, name: true } }),
