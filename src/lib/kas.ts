@@ -139,8 +139,8 @@ export async function transferKas(input: { date: string; dariId: string; keId: s
 }
 
 /** Edit catatan (tanggal, kategori, jumlah, keterangan; rekening untuk catatan biasa). Transfer: tanggal, jumlah, keterangan di kedua baris. Beraudit (nilai lama → baru). */
-export async function editKas(id: string, patch: { date?: string; rekeningId?: string; kategoriId?: string | null; amount?: number; note?: string | null }, actor: Actor) {
-  return prisma.$transaction(async (tx) => {
+export async function editKas(id: string, patch: { date?: string; rekeningId?: string; kategoriId?: string | null; amount?: number; note?: string | null }, actor: Actor, tx0?: Prisma.TransactionClient) {
+  const run = async (tx: Prisma.TransactionClient) => {
     const c = await tx.kasCatatan.findUniqueOrThrow({ where: { id } });
     if (c.deletedAt) throw new KasError(`${c.number} sudah dihapus`);
     const date = patch.date ?? dateStr(c.date);
@@ -166,20 +166,22 @@ export async function editKas(id: string, patch: { date?: string; rekeningId?: s
     }
     await audit(actor, "KAS_DIUBAH", "KasCatatan", id, { nomor: c.number, lama: { date: dateStr(c.date), amount: Number(c.amount), rekeningId: c.rekeningId, kategoriId: c.kategoriId, note: c.note }, baru: { date, amount, rekeningId: patch.rekeningId ?? c.rekeningId, kategoriId: patch.kategoriId, note: patch.note } }, tx);
     return tx.kasCatatan.findUniqueOrThrow({ where: { id } });
-  });
+  };
+  return tx0 ? run(tx0) : prisma.$transaction(run);
 }
 
 /** Hapus catatan = soft delete (tidak hilang dari database), alasan wajib; transfer dihapus kedua barisnya */
-export async function hapusKas(id: string, reason: string, actor: Actor) {
+export async function hapusKas(id: string, reason: string, actor: Actor, tx0?: Prisma.TransactionClient) {
   if (!reason?.trim()) throw new KasError("Alasan penghapusan wajib diisi");
-  return prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const c = await tx.kasCatatan.findUniqueOrThrow({ where: { id } });
     if (c.deletedAt) throw new KasError(`${c.number} sudah dihapus`);
     const where = c.transferId ? { transferId: c.transferId, deletedAt: null } : { id };
     const n = await tx.kasCatatan.updateMany({ where, data: { deletedAt: new Date(), deletedBy: actor.name, deleteReason: reason.trim().slice(0, 200) } });
     await audit(actor, "KAS_DIHAPUS", "KasCatatan", id, { nomor: c.number, amount: Number(c.amount), direction: c.direction, transfer: !!c.transferId, baris: n.count, alasan: reason.trim() }, tx);
     return n.count;
-  });
+  };
+  return tx0 ? run(tx0) : prisma.$transaction(run);
 }
 
 // ---------------- Saldo, cocokkan, saldo awal mundur ----------------
