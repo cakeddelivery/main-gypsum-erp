@@ -10,6 +10,7 @@ export const NAV: NavItem[] = [
   { href: "/laporan", label: "Laporan Shift", icon: "report", perms: ["report.view"] },
   { href: "/absensi", label: "Absensi", icon: "clock", perms: ["attendance.view", "attendance.self"] },
   { href: "/stok", label: "Stok & Persediaan", icon: "box", perms: ["stock.view", "stock.request"] },
+  { href: "/stok/sederhana", label: "Stok Gudang", icon: "box", perms: ["stock.view"] },
   { href: "/produk", label: "Produk & HPP", icon: "tag", perms: ["product.view"] },
   { href: "/penjualan", label: "Penjualan", icon: "cart", perms: ["sales.view"] },
   { href: "/retur", label: "Retur & Komplain", icon: "retur", perms: ["retur.manage", "refund.request", "refund.approve", "refund.pay"] },
