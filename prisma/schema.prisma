@@ -3415,3 +3415,51 @@ model KasCocok {
 
   @@index([rekeningId, createdAt])
 }
+
+/// Borongan sederhana (mode sederhana): hasil kerja per pekerja → hak upah. Tanpa stok & jurnal. Tarif disalin saat dicatat (snapshot).
+model BoronganUpah {
+  id              String    @id @default(cuid())
+  number          String    @unique
+  date            DateTime  @db.Date
+  workerId        String
+  coordinatorId   String?
+  driverId        String?
+  taskId          String?
+  /// Nama barang / pekerjaan (teks bebas bila tidak memakai tugas master)
+  itemName        String
+  qty             Int
+  workerRate      BigInt
+  coordinatorRate BigInt
+  driverRate      BigInt
+  note            String?
+  createdBy       String
+  createdAt       DateTime  @default(now())
+  updatedBy       String?
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+  deletedBy       String?
+  deleteReason    String?
+
+  @@index([date])
+  @@index([workerId, date])
+}
+
+/// Pembayaran upah / fee borongan sederhana ke satu orang (koordinator membawa upah pekerjanya). Otomatis membuat catatan keluar di Kas & Bank.
+model BoronganBayar {
+  id           String    @id @default(cuid())
+  number       String    @unique
+  date         DateTime  @db.Date
+  payeeId      String
+  amount       BigInt
+  note         String?
+  kasId        String?
+  createdBy    String
+  createdAt    DateTime  @default(now())
+  updatedBy    String?
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+  deletedBy    String?
+  deleteReason String?
+
+  @@index([payeeId, date])
+}

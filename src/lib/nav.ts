@@ -16,6 +16,7 @@ export const NAV: NavItem[] = [
   { href: "/supplier", label: "Supplier", icon: "truck", perms: ["partner.view"] },
   { href: "/pelanggan", label: "Pelanggan", icon: "user", perms: ["partner.view"] },
   { href: "/borongan", label: "Borongan", icon: "users", perms: ["borongan.view"] },
+  { href: "/borongan/sederhana", label: "Upah Borongan", icon: "wallet", perms: ["kas.view"] },
   { href: "/karyawan", label: "Karyawan", icon: "users", perms: ["employee.view"] },
   { href: "/kontrak", label: "Kontrak kerja", icon: "book", perms: ["hrd.manage", "payroll.self"] },
   { href: "/gaji", label: "Penggajian", icon: "wallet", perms: ["payroll.view", "payroll.self"] },
