@@ -3415,3 +3415,14 @@ model KasCocok {
 
   @@index([rekeningId, createdAt])
 }
+
+/// Tautan penarikan marketplace (dari file impor) ke catatan masuk di Kas & Bank (mode sederhana). Hanya penanda; tidak mengubah data impor maupun kas.
+model MarketplaceWdKas {
+  id           String   @id @default(cuid())
+  withdrawalId String   @unique
+  kasId        String   @unique
+  /// AUTO (nominal sama & tanggal berdekatan) / MANUAL
+  via          String
+  createdBy    String
+  createdAt    DateTime @default(now())
+}
