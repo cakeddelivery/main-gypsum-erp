@@ -3,7 +3,8 @@ import { prisma } from "./db";
 import { audit } from "./audit";
 import { reverseJournal } from "./accounting";
 import { nextNumber } from "./numbering";
-import { qtyAt, recordMovement, reverseMovementsByRef } from "./stock";
+import { qtyAt, reverseMovementsByRef } from "./stock";
+import { recordMovementSederhana as recordMovement } from "./modeSederhana";
 import { BoronganError, warehouseFor, type Scope } from "./borongan";
 import { pointConfig } from "./boronganSetup";
 

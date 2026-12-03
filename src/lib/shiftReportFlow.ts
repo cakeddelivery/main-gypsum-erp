@@ -4,6 +4,7 @@ import { prisma } from "./db";
 import { COA, postJournal, reverseJournal, reversalDate } from "./accounting";
 import { locationSettings, recordMovement, reverseMovementsByRef, usageAccountCode } from "./stock";
 import { satukanLokasiBarang } from "./lokasiStok";
+import { modeSederhana } from "./modeSederhana";
 import { applyOwnOverhead, overheadCreditLines } from "./overheadFullCost";
 import { isTemplate, plannedFlow, shiftEndAt, type FlowStep, type WorkData } from "./shiftReport";
 
@@ -17,6 +18,8 @@ export const FLOW_SOURCE = "LAPORAN_SHIFT";
 export const FLOW_STAGES = ["PANEN_1", "PANEN_2", "ASSEMBLING", "PACKING", "BARANG_JADI"] as const;
 
 export async function flowEnabled(db: Tx | typeof prisma = prisma) {
+  // Mode sederhana: laporan shift hanya catatan (tidak memposting stok / jurnal, tidak mengunci input produksi manual)
+  if (await modeSederhana(db)) return false;
   return (await db.setting.findUnique({ where: { key: FLOW_SETTING } }))?.value === "true";
 }
 

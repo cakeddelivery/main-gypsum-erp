@@ -37,6 +37,7 @@ export default async function PengaturanPage({ searchParams }: { searchParams: P
       {user.can("users.manage") && <Link href="/pengaturan/pengguna" className="btn-secondary">Pengguna & hak akses</Link>}
       {user.can("telegram.manage") && <Link href="/pengaturan/telegram" className="btn-secondary">Telegram & Hermes</Link>}
       {user.can("audit.view") && <Link href="/pengaturan/audit" className="btn-secondary">Audit trail</Link>}
+      <Link href="/pengaturan/mode" className="btn-secondary">Mode sederhana</Link>
       <Link href="/pengaturan/sistem" className="btn-secondary">Sistem</Link>
     </>
   );

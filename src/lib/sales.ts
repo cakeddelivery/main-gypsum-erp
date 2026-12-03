@@ -7,6 +7,7 @@ import { audit } from "./audit";
 import { lockKey } from "./actionToken";
 import { locationOfType, locationSettings, qtyAt, recordMovement, StockError } from "./stock";
 import { dapatDijual, dikemasDiPacking } from "./itemCatalog";
+import { modeSederhana } from "./modeSederhana";
 import { recipeMaterialCost } from "./hpp";
 
 type Tx = Prisma.TransactionClient;
@@ -98,13 +99,16 @@ export async function createSale(input: SaleInput, actor: Actor) {
     await assertPeriodOpen(tx, input.date);
     const customer = await resolveCustomer(tx, input, actor);
     const customerName = customer?.name ?? WALK_IN;
+    // Mode sederhana: penjualan hanya tersimpan sebagai catatan (tanpa stok, HPP, atau jurnal); tidak diblokir cek stok / lokasi / resep
+    const simple = await modeSederhana(tx);
     const locs = await locationSettings(tx);
     const { finished } = locs;
-    if (!finished) throw new StockError("Lokasi gudang barang jadi belum diatur di Pengaturan");
+    if (!finished && !simple) throw new StockError("Lokasi gudang barang jadi belum diatur di Pengaturan");
     const items = await tx.item.findMany({ where: { id: { in: t.rows.map((l) => l.itemId) } }, include: { product: { select: { id: true, type: true } } } });
     for (const l of t.rows) {
       const it = items.find((i) => i.id === l.itemId);
       if (!it) throw new StockError("Barang tidak ditemukan");
+      if (simple) continue;
       if (!dapatDijual(it)) throw new StockError(`${it.name} bukan produk jadi`);
       // Single Pack bertipe setengah jadi: stok dikurangi dari gudang setengah jadi (lokasi menurut jenis barang)
       if (!locationOfType(it.type, locs)) throw new StockError(`Lokasi gudang ${it.name} belum diatur di Pengaturan`);
@@ -118,19 +122,23 @@ export async function createSale(input: SaleInput, actor: Actor) {
     if (t.debt > 0) jl.push({ accountCode: COA.PIUTANG, debit: t.debt, memo: "Sisa tagihan penjualan" });
     if (revenue > 0) jl.push({ accountCode: COA.PENJUALAN, credit: revenue, memo: t.discount ? `Penjualan (diskon ${t.discount.toLocaleString("id-ID")})` : "Penjualan" });
     if (t.shipping > 0) jl.push({ accountCode: COA.PENDAPATAN_ONGKIR, credit: t.shipping, memo: "Ongkir ditagih ke pembeli" });
-    const j = await postJournal(tx, { date: input.date, storeId: input.storeId, description: `Penjualan ${memo}`, source: SALE_SOURCE, sourceId: number, actor, lines: jl });
+    const j = simple ? null : await postJournal(tx, { date: input.date, storeId: input.storeId, description: `Penjualan ${memo}`, source: SALE_SOURCE, sourceId: number, actor, lines: jl });
 
     const sale = await tx.sale.create({
       data: {
         number, date: input.date, storeId: input.storeId, customerId: customer?.id ?? null, customerName,
         subtotal: BigInt(t.subtotal), discount: BigInt(t.discount), shipping: BigInt(t.shipping), total: BigInt(t.total), paid: BigInt(t.paid),
-        dueDate: t.debt > 0 ? input.dueDate ?? null : null, journalId: j.id, note: input.note?.trim() || null, createdBy: actor.name,
+        dueDate: t.debt > 0 ? input.dueDate ?? null : null, journalId: j?.id ?? null, note: input.note?.trim() || null, createdBy: actor.name,
       },
     });
     let hpp = 0;
     const warnings: string[] = [];
     for (const l of t.rows) {
       const it = items.find((i) => i.id === l.itemId)!;
+      if (simple) {
+        await tx.saleLine.create({ data: { saleId: sale.id, itemId: l.itemId, qty: l.qty, price: BigInt(Math.round(l.price)), amount: BigInt(l.amount), unitCost: it.avgCost } });
+        continue;
+      }
       // Paket: komponen Single Pack sudah keluar ke HPP di laporan shift Packing → penjualan ini hanya pendapatan (tanpa stok & HPP, agar biaya tidak terhitung dua kali).
       // unitCost baris = perkiraan biaya (harga rata-rata / resep) hanya untuk informasi margin; tidak dijurnal.
       if (dikemasDiPacking(it.product?.type)) {
@@ -145,12 +153,12 @@ export async function createSale(input: SaleInput, actor: Actor) {
       const unitCost = Number(mv.unitCost);
       hpp += Math.round(l.qty * unitCost);
       await tx.saleLine.create({ data: { saleId: sale.id, itemId: l.itemId, qty: l.qty, price: BigInt(Math.round(l.price)), amount: BigInt(l.amount), unitCost: BigInt(unitCost) } });
-      const left = await qtyAt(tx, l.itemId, finished);
+      const left = await qtyAt(tx, l.itemId, finished!);
       if (left < 0) warnings.push(`Stok ${it.name} sekarang ${left.toLocaleString("id-ID")} (minus). Cek hasil produksi yang belum diinput`);
     }
-    if (bank) await tx.salePayment.create({ data: { saleId: sale.id, date: input.date, amount: BigInt(t.paid), bankAccountId: bank.id, initial: true, journalId: j.id, proofPath: input.proofPath ?? null, proofMime: input.proofMime ?? null, createdBy: actor.name } });
+    if (bank) await tx.salePayment.create({ data: { saleId: sale.id, date: input.date, amount: BigInt(t.paid), bankAccountId: bank.id, initial: true, journalId: j?.id ?? null, proofPath: input.proofPath ?? null, proofMime: input.proofMime ?? null, createdBy: actor.name } });
     if (t.debt > 0) {
-      await tx.receivable.create({ data: { number: await nextNumber(tx, "PIU", input.date), saleId: sale.id, customer: customerName, storeId: input.storeId, date: input.date, dueDate: input.dueDate ?? null, amount: BigInt(t.debt), note: `Sisa penjualan ${number}`, journalId: j.id } });
+      await tx.receivable.create({ data: { number: await nextNumber(tx, "PIU", input.date), saleId: sale.id, customer: customerName, storeId: input.storeId, date: input.date, dueDate: input.dueDate ?? null, amount: BigInt(t.debt), note: `Sisa penjualan ${number}`, journalId: j?.id ?? null } });
     }
     const out = await tx.sale.update({ where: { id: sale.id }, data: { hpp: BigInt(hpp) } });
     await audit(actor, "PENJUALAN_DIBUAT", "Sale", sale.id, { number, total: t.total, paid: t.paid, debt: t.debt, hpp }, tx);
@@ -172,11 +180,11 @@ export async function paySale(saleId: string, p: PaymentInput, actor: Actor) {
     if (amount > rest) throw new StockError(`Nominal melebihi sisa tagihan (${rest.toLocaleString("id-ID")})`);
     const bank = await tx.bankAccount.findUniqueOrThrow({ where: { id: p.bankAccountId } });
     const lunas = amount === rest;
-    const j = await postJournal(tx, {
+    const j = (await modeSederhana(tx)) ? null : await postJournal(tx, {
       date: p.date, storeId: s.storeId, description: `${lunas ? "Pelunasan" : "Cicilan"} piutang ${s.number} ${s.customerName}`.slice(0, 150), source: SALE_SOURCE, sourceId: s.number, actor,
       lines: [{ accountId: bank.coaAccountId, debit: amount }, { accountCode: COA.PIUTANG, credit: amount }],
     });
-    const pay = await tx.salePayment.create({ data: { saleId, date: p.date, amount: BigInt(amount), bankAccountId: bank.id, journalId: j.id, note: p.note?.trim() || null, proofPath: p.proofPath ?? null, proofMime: p.proofMime ?? null, createdBy: actor.name } });
+    const pay = await tx.salePayment.create({ data: { saleId, date: p.date, amount: BigInt(amount), bankAccountId: bank.id, journalId: j?.id ?? null, note: p.note?.trim() || null, proofPath: p.proofPath ?? null, proofMime: p.proofMime ?? null, createdBy: actor.name } });
     await tx.sale.update({ where: { id: saleId }, data: { paid: { increment: BigInt(amount) } } });
     if (s.receivable) await tx.receivable.update({ where: { id: s.receivable.id }, data: { paid: { increment: BigInt(amount) } } });
     await audit(actor, "PENJUALAN_DIBAYAR", "Sale", saleId, { number: s.number, amount, lunas }, tx);
