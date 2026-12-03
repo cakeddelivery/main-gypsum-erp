@@ -79,7 +79,7 @@ async function reverseVersion(tx: Tx, reportId: string, v: number, actor: Actor)
   for (const j of journals) await reverseJournal(tx, j.id, await reversalDate(tx, j.date), actor, "Revisi laporan shift");
 }
 
-export type FlowResult = { posted: number; skipped?: string };
+export type FlowResult = { posted: number; skipped?: string; /** Peringatan posting (mis. Assembling workshop dengan bahan bernilai Rp 0) */ warnings?: string[] };
 
 /**
  * Posting hasil kerja laporan shift ke stok (saat laporan dikirim), bertanggal jam selesai shift:
@@ -133,6 +133,7 @@ export async function postShiftWork(reportId: string, actor: Actor, now: Date = 
   const divLoc = await divisionLocationId(prisma, template);
   const itemTypes = new Map((await prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, type: true } })).map((i) => [i.id, i.type]));
   let posted = 0;
+  const warnings: string[] = [];
   await prisma.$transaction(async (tx) => {
     // Kunci laporan & baca ulang versinya: klik Kirim dua kali bersamaan tidak boleh memposting hasil kerja dua kali
     await tx.$queryRaw`SELECT id FROM "ShiftReport" WHERE id = ${r.id} FOR UPDATE`;
@@ -156,7 +157,8 @@ export async function postShiftWork(reportId: string, actor: Actor, now: Date = 
       const loc = wipKind || itemTypes.get(itemId) === "BARANG_DALAM_PROSES" ? wip : finished;
       // Assembling workshop (produksi sendiri, bukan borongan): bahan resep keluar, Single Pack masuk; jurnal pindah antar akun persediaan (tanpa upah borongan)
       if (template === "ASSEMBLING" && s.kind === "jadi" && s.dir === "in") {
-        await postWorkshopTx(tx, { outputItemId: itemId, qty: s.qty, date: at, ref, note: `${note}: Assembling workshop`, lenient: true, journal: { source: FLOW_SOURCE, sourceId: `${r.id}:${v}:ws`, description: `${note}: Assembling workshop (bahan → Single Pack)` } }, actor);
+        const wr = await postWorkshopTx(tx, { outputItemId: itemId, qty: s.qty, date: at, ref, note: `${note}: Assembling workshop`, lenient: true, journal: { source: FLOW_SOURCE, sourceId: `${r.id}:${v}:ws`, description: `${note}: Assembling workshop (bahan → Single Pack)` } }, actor);
+        if (wr.nolNilai) warnings.push(`Assembling workshop ${s.label ?? s.key}: bahan bernilai Rp 0, Single Pack masuk Rp 0 — isi harga bahan (pembelian / stok awal)`);
         posted++;
         continue;
       }
@@ -212,7 +214,7 @@ export async function postShiftWork(reportId: string, actor: Actor, now: Date = 
     if (workPostedVersion > 0) await satukanLokasiBarang(tx, [...new Set(itemIds)], actor);
     await tx.shiftReport.update({ where: { id: r.id }, data: { workPostedVersion: v } });
   }, { timeout: 60000 });
-  return { posted };
+  return { posted, ...(warnings.length ? { warnings } : {}) };
 }
 
 /** Karakter patung kering dengan stok terbanyak di gudang setengah jadi (bawaan "varian bebas" Giftbox Mix) */

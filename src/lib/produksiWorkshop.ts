@@ -95,7 +95,10 @@ export async function postWorkshopTx(tx: Prisma.TransactionClient, a: PostWorksh
   if (total <= 0 && !a.lenient) throw new StockError("Bahan terpakai bernilai Rp 0: isi harga bahan (pembelian / stok awal) dulu agar nilai hasil benar");
   const oh = await applyOwnOverhead(tx, plan.output.id, a.qty, a.date);
   const value = total + oh.total;
-  await recordMovement(tx, { type: "HASIL_PRODUKSI", itemId: plan.output.id, qty: a.qty, toLocationId: outLoc, unitCost: value > 0 ? Math.round(value / a.qty) : undefined, ref: a.ref, note: a.note, date: a.date }, actor);
+  // Nilai 0 (semua bahan berharga 0): hasil masuk dengan harga 0 (BUKAN harga rata-rata) agar nilai stok tetap = GL (tanpa jurnal); harga rata-rata ikut terencerkan
+  const nolNilai = value <= 0;
+  await recordMovement(tx, { type: "HASIL_PRODUKSI", itemId: plan.output.id, qty: a.qty, toLocationId: outLoc, unitCost: nolNilai ? 0 : Math.round(value / a.qty), ref: a.ref, note: nolNilai ? `${a.note} (bahan bernilai Rp 0: hasil masuk Rp 0)` : a.note, date: a.date }, actor);
+  if (nolNilai) await audit(actor, "WORKSHOP_NILAI_NOL", "Item", plan.output.id, { ref: a.ref, qty: a.qty, bahan: plan.lines.map((l) => l.name) }, tx);
   let journalId: string | null = null;
   if (value > 0) {
     const j = await postJournal(tx, {
@@ -108,7 +111,7 @@ export async function postWorkshopTx(tx: Prisma.TransactionClient, a: PostWorksh
     });
     journalId = j.id;
   }
-  return { value, bahan: total, overhead: oh.total, unitCost: a.qty > 0 ? Math.round(value / a.qty) : 0, plan, journalId };
+  return { value, bahan: total, overhead: oh.total, unitCost: a.qty > 0 ? Math.round(value / a.qty) : 0, plan, journalId, nolNilai };
 }
 
 export async function recordWorkshop(input: WorkshopInput, actor: Actor) {

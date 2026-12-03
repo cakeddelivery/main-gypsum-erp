@@ -286,6 +286,7 @@ async function sendReportData(id: string, user: User): Promise<string> {
         ...workLines(template, work).map(esc),
         ...lpgLines(r.work, lpgRes).map(esc),
         ...sampleLines(r.work, sampleItems, sampleStoreNames).map(esc),
+        ...(flowRes.warnings ?? []).map((w) => `<b>⚠ ${esc(w)}</b>`),
         ...(await boronganLines(template, r.date, r.divisionId)).map(esc),
         ...(await receiptReportLines(r.divisionId, r.date)).map((l) => (l.includes("⚠") ? `<b>${esc(l)}</b>` : esc(l))),
         ...rejectLines(r.work, itemNames).map(esc),

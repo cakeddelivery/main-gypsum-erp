@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { COA } from "@/lib/accounting";
 import { postWorkshopTx } from "@/lib/produksiWorkshop";
 import { flowLines, plannedFlow, summaryOf, workLines } from "@/lib/shiftReport";
-import { locationSettings, qtyAt } from "@/lib/stock";
+import { itemQty, locationSettings, qtyAt, reverseMovementsByRef } from "@/lib/stock";
 
 class Rollback extends Error {}
 const tag = Date.now().toString(36).slice(-5).toUpperCase();
@@ -50,6 +50,33 @@ describe("Assembling workshop di laporan shift", () => {
       expect(z.journalId).toBeNull();
       expect(await qtyAt(tx, sp2.id, wip!)).toBe(3);
       await expect(postWorkshopTx(tx, { outputItemId: sp2.id, qty: 1, date: new Date(), ref: `WSP:x${tag}`, note: "uji", journal: { source: "WORKSHOP", sourceId: `x${tag}`, description: "uji" } }, actor)).rejects.toThrow(/bernilai Rp 0/);
+    });
+  });
+  it("nilai 0: Single Pack masuk Rp 0 (bukan harga rata-rata) sehingga nilai stok tetap = GL, juga setelah revisi; ada peringatan + audit", async () => {
+    await inRollback(async (tx) => {
+      const { wip, raw } = await locationSettings(tx);
+      const sp = await tx.item.create({ data: { sku: `MG-C${tag}`, name: `Single Pack C ${tag}`, type: "BARANG_DALAM_PROSES", unit: "pcs", avgCost: 500n } });
+      const gratis = await tx.item.create({ data: { sku: `BB-C${tag}`, name: `Gratis C ${tag}`, type: "BAHAN_BAKU", unit: "pcs", avgCost: 0n } });
+      await tx.itemRecipeLine.create({ data: { itemId: sp.id, componentId: gratis.id, qty: 1, useUnit: "pcs" } });
+      await tx.stockMovement.create({ data: { type: "PENERIMAAN", itemId: gratis.id, toLocationId: raw!, qty: 100, unitCost: 0, createdBy: "t", ref: `AWAL:${tag}g`, date: new Date() } });
+      // 10 pcs @ 500 = nilai stok 5.000 (diasumsikan sudah = GL)
+      await tx.stockMovement.create({ data: { type: "PENERIMAAN", itemId: sp.id, toLocationId: wip!, qty: 10, unitCost: 500, createdBy: "t", ref: `AWAL:${tag}s`, date: new Date() } });
+      const nilai = async () => Math.round((await itemQty(tx, sp.id)) * Number((await tx.item.findUniqueOrThrow({ where: { id: sp.id } })).avgCost));
+      expect(await nilai()).toBe(5000);
+      const ref = `LPH:uji${tag}:1`;
+      const post = () => postWorkshopTx(tx, { outputItemId: sp.id, qty: 8, date: new Date("2027-11-01T08:00:00Z"), ref, note: "uji", lenient: true, journal: { source: "LAPORAN_SHIFT", sourceId: `uji${tag}:1:ws`, description: "uji" } }, actor);
+      const r1 = await post();
+      expect(r1).toMatchObject({ nolNilai: true, journalId: null, value: 0 });
+      const mv = await tx.stockMovement.findFirstOrThrow({ where: { ref, itemId: sp.id, type: "HASIL_PRODUKSI" } });
+      expect(Number(mv.unitCost)).toBe(0);
+      expect(Math.abs((await nilai()) - 5000)).toBeLessThanOrEqual(9); // nilai stok tidak bertambah (selisih pembulatan harga rata-rata)
+      expect(await tx.auditLog.count({ where: { action: "WORKSHOP_NILAI_NOL", entityId: sp.id } })).toBe(1);
+      expect(await tx.journal.count({ where: { source: "LAPORAN_SHIFT", sourceId: `uji${tag}:1:ws` } })).toBe(0);
+      // revisi: balik versi lama lalu posting ulang → nilai stok tetap ≈ GL
+      await reverseMovementsByRef(tx, ref, `BATAL-${ref}`, "uji revisi", actor, { keepDate: true });
+      expect(Math.abs((await nilai()) - 5000)).toBeLessThanOrEqual(9);
+      await post();
+      expect(Math.abs((await nilai()) - 5000)).toBeLessThanOrEqual(9);
     });
   });
 });
