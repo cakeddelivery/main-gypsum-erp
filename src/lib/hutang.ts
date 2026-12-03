@@ -16,7 +16,9 @@ type Actor = { id: string; name: string };
 export class HutangError extends Error {}
 
 export const HUTANG_MULAI_SETTING = "hutang_mulai";
-export const HUTANG_MULAI_DEFAULT = "2026-11-28";
+export const HUTANG_MULAI_DEFAULT = "2026-12-01";
+/** Tanggal acuan usulan saldo awal dari ERP (saldo terakhir yang terkonfirmasi); perubahan sesudahnya sampai tanggal mulai dikoreksi Owner */
+export const HUTANG_USULAN_TANGGAL = "2026-11-28";
 export async function hutangMulai(db: Tx = prisma): Promise<string> {
   const v = (await db.setting.findUnique({ where: { key: HUTANG_MULAI_SETTING } }))?.value?.trim();
   return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : HUTANG_MULAI_DEFAULT;
@@ -145,9 +147,9 @@ export async function rekapHutang(db: Tx = prisma, opt: { sampai?: string } = {}
 
 export type ImporRow = { pihak: string; kind: string; saldo: number; sumber: string; sudahAda: boolean; catatan?: string };
 
-/** Usulan saldo awal dari ERP lengkap per tanggal (bawaan tanggal mulai buku hutang): memakai analisa saldo utang (UTG supplier / pinjaman modal per nama vendor). Hanya usulan: Owner mengoreksi sebelum disimpan. */
+/** Usulan saldo awal dari ERP lengkap per tanggal (bawaan 28 Nov: perubahan setelahnya sampai tanggal mulai buku dikoreksi Owner per pihak): memakai analisa saldo utang (UTG supplier / pinjaman modal per nama vendor). Hanya usulan: Owner mengoreksi sebelum disimpan. */
 export async function usulanDariErp(db: Tx, tanggal?: string): Promise<ImporRow[]> {
-  const t = tanggal ?? (await hutangMulai(db));
+  const t = tanggal ?? HUTANG_USULAN_TANGGAL;
   const pay = await db.payable.findMany({ select: { vendor: true, kind: true } });
   const uniq = new Map<string, "supplier" | "modal">();
   for (const p of pay) { const k = p.vendor.trim(); if (k && !uniq.has(k.toLowerCase())) uniq.set(k.toLowerCase(), p.kind === "PINJAMAN" ? "modal" : "supplier"); }

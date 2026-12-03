@@ -1,6 +1,6 @@
 import { requirePerm } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { hutangMulai, rekapHutang, usulanDariErp } from "@/lib/hutang";
+import { HUTANG_USULAN_TANGGAL, hutangMulai, rekapHutang, usulanDariErp } from "@/lib/hutang";
 import { kasMulai } from "@/lib/kas";
 import { idr } from "@/lib/money";
 import { dateStr, fmtDay, todayStr } from "@/lib/time";
@@ -133,8 +133,8 @@ export default async function HutangPage({ searchParams }: { searchParams: Promi
               <tbody>{semuaPihak.map((p) => <tr key={p.id}><td>{p.name}</td><td className="text-xs">{KIND[p.kind] ?? p.kind}</td><td className="num">{idr(p.openingBalance)}</td><td>{p.active ? <Badge tone="green">Aktif</Badge> : <Badge tone="gray">Nonaktif</Badge>}</td><td className="text-right"><Modal trigger="Edit" triggerClass="btn-secondary btn-sm" title={`Edit ${p.name}`}><PihakForm x={{ ...p, openingBalance: Number(p.openingBalance) }} /></Modal></td></tr>)}</tbody></table></div>
             {semuaPihak.length === 0 && <Empty title="Belum ada pihak" />}
           </Card>
-          <Card title={`Usulan saldo awal dari ERP per ${mulai}`}>
-            <p className="mb-2 text-sm text-slate-600">Dihitung dari utang & pinjaman di ERP lengkap (hanya usulan). Pihak yang sudah ada tidak ditimpa; koreksi saldo per pihak sesudah impor. Tombol di bawah membuat pihak + saldo awal untuk yang belum ada.</p>
+          <Card title={`Usulan saldo awal dari ERP per ${HUTANG_USULAN_TANGGAL}`}>
+            <p className="mb-2 text-sm text-slate-600">Dihitung dari utang & pinjaman di ERP lengkap per tanggal itu (hanya usulan). Saldo awal buku berlaku per tanggal mulai buku: koreksi per pihak untuk perubahan setelah tanggal usulan sampai tanggal mulai. Pihak yang sudah ada tidak ditimpa; koreksi saldo per pihak sesudah impor. Tombol di bawah membuat pihak + saldo awal untuk yang belum ada.</p>
             {usulan.length === 0 ? <Empty title="Tidak ada usulan" /> : (
               <>
                 <div className="table-wrap"><table className="tbl"><thead><tr><th>Pihak</th><th>Jenis</th><th className="num">Saldo (usulan)</th><th>Status</th></tr></thead>

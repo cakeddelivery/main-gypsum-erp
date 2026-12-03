@@ -20,7 +20,7 @@ describe("Buku Hutang sederhana", () => {
   });
 
   it("saldo awal + tambah − bayar = sisa; bayar membuat catatan keluar di Kas & Bank; tambah dengan rekening = uang diterima (masuk)", async () => {
-    expect(await hutangMulai()).toBe("2026-11-28");
+    expect(await hutangMulai()).toBe("2026-12-01");
     expect((await rekapOf(c.pihak)).sisa).toBe(1_000_000);
     const t = await catatHutang({ date: "2032-03-02", pihakId: c.pihak, type: "TAMBAH", amount: 500_000, note: "barang tempo", dueDate: "2032-04-02", installment: "2 x 250.000" }, actor);
     expect(t.kasId).toBeNull();
@@ -37,11 +37,9 @@ describe("Buku Hutang sederhana", () => {
     expect((await prisma.kasCatatan.findUniqueOrThrow({ where: { id: p.kasId! } })).direction).toBe("MASUK");
   }, 20000);
 
-  it("validasi: sebelum tanggal mulai ditolak; bayar tanpa rekening (tanggal masuk buku kas) ditolak; bayar antara mulai hutang & mulai kas tanpa kas", async () => {
-    await expect(catatHutang({ date: "2026-11-27", pihakId: c.pihak, type: "BAYAR", amount: 1000 }, actor)).rejects.toThrow(/sebelum tanggal mulai buku hutang/);
+  it("validasi: sebelum tanggal mulai ditolak; bayar tanpa rekening (tanggal masuk buku kas) ditolak", async () => {
+    await expect(catatHutang({ date: "2026-11-30", pihakId: c.pihak, type: "BAYAR", amount: 1000 }, actor)).rejects.toThrow(/sebelum tanggal mulai buku hutang/);
     await expect(catatHutang({ date: "2032-03-05", pihakId: c.pihak, type: "BAYAR", amount: 1000 }, actor)).rejects.toThrow(/Pilih rekening/);
-    const x = await catatHutang({ date: "2026-11-29", pihakId: c.pihak, type: "BAYAR", amount: 1000, note: "sebelum buku kas" }, actor);
-    expect(x.kasId).toBeNull(); // 29 Nov < mulai kas (1 Des): sudah tercakup saldo awal rekening
   });
 
   it("edit mengubah catatan Kas tertaut; hapus menghapus (soft) keduanya; semuanya beraudit", async () => {
