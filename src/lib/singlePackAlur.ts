@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient, ProductVariant } from "@prisma/client";
 import { diagnoseSinglePack } from "./singlePackDiag";
 import { SINGLE_PACK_VARIANTS } from "./singlePackFix";
 import { locationOfType, locationSettings } from "./stock";
+import { shiftEndAt } from "./shiftReport";
 
 /**
  * Diagnosis READ-ONLY alur Single Pack per series: barang mana yang MENERIMA hasil (masuk), barang mana yang DIPAKAI Packing (keluar),
@@ -129,24 +130,31 @@ export async function planSinglePackSaldo(db: Db): Promise<{ pindah: PindahSaldo
   return { pindah, peta, alur };
 }
 
+export type MutasiSesudah = { tanggal: string; ref: string | null; qty: number; lokasi: string };
 export type OpnameSP = {
   variant: ProductVariant; item: ItemAlur; /** Lokasi benar menurut jenis barang (locationOfType); penyesuaian dibukukan di sini */ lokasiId: string; lokasi: string;
   /** TOTAL semua gudang (bahan + setengah jadi + barang jadi), bukan satu lokasi */ sekarang: number; fisik: number; delta: number; nilai: number;
   /** Saldo per gudang (hanya yang tidak nol) */ gudang: { lokasiId: string; lokasi: string; qty: number }[];
   /** Saldo di gudang BUKAN lokasi benar: stok terbelah, jalankan koreksi:lokasi-stok dulu sebelum opname disimpan */ terbelah: boolean;
-  /** Saldo titik borongan / driver / divisi (tidak dihitung dalam total gudang) */ titik: number };
-export type OpnameCek = { variant: ProductVariant; item: ItemAlur; sekarang: number; fisik: number; terbelah: boolean; gudang: { lokasi: string; qty: number }[] };
+  /** Saldo titik borongan / driver / divisi (tidak dihitung dalam total gudang) */ titik: number;
+  /** Waktu hitungan fisik (laporan shift / --waktu-hitung); null = dianggap dihitung SEKARANG */ waktu: Date | null;
+  /** Mutasi gudang SESUDAH waktu hitung (bukan opname sebelumnya; transfer antar gudang yang netto 0 tidak ditampilkan) dan jumlah bersihnya */ mutasiSesudah: MutasiSesudah[]; netSesudah: number;
+  /** Saldo gudang yang diharapkan sekarang bila hitungan benar = fisik + mutasi sesudahnya */ diharapkan: number };
+export type OpnameCek = { variant: ProductVariant; item: ItemAlur; sekarang: number; fisik: number; terbelah: boolean; gudang: { lokasi: string; qty: number }[]; waktu: Date | null; mutasiSesudah: MutasiSesudah[]; netSesudah: number; diharapkan: number };
 
 /**
  * Opname Single Pack per karakter: TOTAL saldo semua gudang barang yang dipakai Packing (flowItem) disamakan dengan hitungan fisik; penyesuaian
  * dibukukan di lokasi yang benar menurut jenis barang. Bila total sudah = fisik tidak ada baris (walau saldo terbelah antar gudang: itu urusan koreksi:lokasi-stok).
- * Selisih = fisik − total sekarang; idempoten (dihitung ulang dari saldo). Nilai = selisih × harga rata-rata (jurnal selisih persediaan).
+ * WAKTU HITUNG: hitungan fisik berlaku pada waktu tertentu (selesai shift laporan / --waktu-hitung). Mutasi gudang SESUDAH waktu itu (setoran, penerimaan, penjualan,
+ * laporan lain) bukan selisih: saldo yang diharapkan sekarang = fisik + mutasi sesudahnya, selisih = diharapkan − saldo sekarang. Tanpa waktu, hitungan dianggap SEKARANG.
+ * Opname sebelumnya (ref OPN:SP:*) tidak dihitung sebagai mutasi sesudah (idempoten). Nilai = selisih × harga rata-rata (jurnal selisih persediaan).
  * `cek` (opsional) diisi semua seri yang dihitung (termasuk yang sudah sama) agar pratinjau bisa menjelaskan kenapa tidak ada penyesuaian.
  */
-export async function planOpnameSinglePack(db: Db, fisik: Partial<Record<ProductVariant, number>>, cek?: OpnameCek[]): Promise<OpnameSP[]> {
+export async function planOpnameSinglePack(db: Db, fisik: Partial<Record<ProductVariant, number>>, cek?: OpnameCek[], waktu: Partial<Record<ProductVariant, Date | null>> = {}): Promise<OpnameSP[]> {
   const alur = await diagnosaSinglePackAlur(db);
   const locs = await locationSettings(db as never);
   const wh = new Set([locs.raw, locs.wip, locs.finished].filter((x): x is string => !!x));
+  const names = new Map((await db.location.findMany({ select: { id: true, name: true } })).map((l) => [l.id, l.name]));
   const out: OpnameSP[] = [];
   for (const v of alur) {
     const f = fisik[v.variant];
@@ -155,19 +163,34 @@ export async function planOpnameSinglePack(db: Db, fisik: Partial<Record<Product
     if (!item) continue;
     const canon = locationOfType(item.type, locs);
     if (!canon) continue;
-    const lokasi = (await db.location.findUnique({ where: { id: canon }, select: { name: true } }))?.name ?? canon;
+    const lokasi = names.get(canon) ?? canon;
     const gudang = item.saldo.filter((x) => wh.has(x.lokasiId) && Math.abs(x.qty) > 0.0005);
     const sekarang = r3(gudang.reduce((a, x) => a + x.qty, 0));
     const titik = r3(item.saldo.filter((x) => !wh.has(x.lokasiId)).reduce((a, x) => a + x.qty, 0));
     const terbelah = gudang.some((x) => x.lokasiId !== canon);
-    const delta = r3(f - sekarang);
-    cek?.push({ variant: v.variant, item, sekarang, fisik: f, terbelah, gudang: gudang.map((x) => ({ lokasi: x.lokasi, qty: x.qty })) });
-    if (Math.abs(delta) > 0.0005) out.push({ variant: v.variant, item, lokasiId: canon, lokasi, sekarang, fisik: f, delta, nilai: Math.round(delta * item.avgCost), gudang, terbelah, titik });
+    const w = waktu[v.variant] ?? null;
+    const mutasiSesudah: MutasiSesudah[] = [];
+    let netSesudah = 0;
+    if (w) {
+      const after = await db.stockMovement.findMany({ where: { itemId: item.id, date: { gt: w }, NOT: { ref: { startsWith: "OPN:SP:" } } }, orderBy: { date: "asc" }, select: { date: true, ref: true, qty: true, fromLocationId: true, toLocationId: true } });
+      for (const m of after) {
+        const q = Number(m.qty);
+        const net = (m.toLocationId && wh.has(m.toLocationId) ? q : 0) - (m.fromLocationId && wh.has(m.fromLocationId) ? q : 0);
+        if (Math.abs(net) < 0.0005) continue;
+        netSesudah += net;
+        mutasiSesudah.push({ tanggal: m.date.toISOString().slice(0, 16).replace("T", " "), ref: m.ref, qty: r3(net), lokasi: names.get((net > 0 ? m.toLocationId : m.fromLocationId) ?? "") ?? "?" });
+      }
+      netSesudah = r3(netSesudah);
+    }
+    const diharapkan = r3(f + netSesudah);
+    const delta = r3(diharapkan - sekarang);
+    cek?.push({ variant: v.variant, item, sekarang, fisik: f, terbelah, gudang: gudang.map((x) => ({ lokasi: x.lokasi, qty: x.qty })), waktu: w, mutasiSesudah, netSesudah, diharapkan });
+    if (Math.abs(delta) > 0.0005) out.push({ variant: v.variant, item, lokasiId: canon, lokasi, sekarang, fisik: f, delta, nilai: Math.round(delta * item.avgCost), gudang, terbelah, titik, waktu: w, mutasiSesudah, netSesudah, diharapkan });
   }
   return out;
 }
 
-export type FisikLaporan = { variant: ProductVariant; itemSku: string; qty: number; sumber: string };
+export type FisikLaporan = { variant: ProductVariant; itemSku: string; qty: number; sumber: string; /** Selesai shift laporan = waktu hitungan fisik */ waktu: Date };
 
 /**
  * Hitungan fisik dari stok akhir (work._hasil) laporan shift TERAKHIR (Packing/Assembling, bukan draf) yang memuat barang Single Pack tiap seri.
@@ -178,7 +201,7 @@ export async function fisikDariLaporan(db: Prisma.TransactionClient, sampai?: st
   const alur = await diagnosaSinglePackAlur(db);
   const reports = await db.shiftReport.findMany({
     where: { status: { not: "DRAFT" }, division: { reportTemplate: { in: ["PACKING", "ASSEMBLING"] } }, ...(sampai ? { date: { lte: new Date(`${sampai}T00:00:00Z`) } } : {}) },
-    orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 200, include: { shift: { select: { name: true } }, division: { select: { name: true, reportTemplate: true } } },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 200, include: { shift: { select: { name: true, startTime: true, endTime: true } }, division: { select: { name: true, reportTemplate: true } } },
   });
   const counts = new Map<string, Map<string, number>>();
   for (const r of reports) {
@@ -192,7 +215,7 @@ export async function fisikDariLaporan(db: Prisma.TransactionClient, sampai?: st
     const item = v.items.find((i) => i.flowItem);
     if (!item) continue;
     const r = reports.find((x) => counts.get(x.id)?.has(item.id));
-    if (r) out.push({ variant: v.variant, itemSku: item.sku, qty: counts.get(r.id)!.get(item.id)!, sumber: `laporan ${r.division.name} ${r.shift.name} ${r.date.toISOString().slice(0, 10)}` });
+    if (r) out.push({ variant: v.variant, itemSku: item.sku, qty: counts.get(r.id)!.get(item.id)!, sumber: `laporan ${r.division.name} ${r.shift.name} ${r.date.toISOString().slice(0, 10)}`, waktu: shiftEndAt(r.date, r.shift) });
   }
   return out;
 }
