@@ -46,6 +46,7 @@ export const PERMISSIONS = {
   "product.manage": "Kelola produk, BOM, harga",
   "kas.view": "Lihat Buku Kas & Bank sederhana",
   "kas.manage": "Catat kas masuk/keluar & transfer antar rekening (Buku Kas & Bank sederhana)",
+  "ringkasan.view": "Lihat Ringkasan Bulanan (kas, saldo, stok, hutang/piutang, laba sederhana)",
   "borongan.view": "Lihat borongan tetangga",
   "borongan.point": "Koordinator titik: terima bahan, catat hasil, kelola pekerja titiknya",
   "borongan.manage": "Kelola borongan: titik, orang, tugas & tarif, kirim bahan, terima hasil",
@@ -110,7 +111,7 @@ export const DEFAULT_MATRIX: Record<Role, Permission[]> = {
   SUPERVISOR: [
     "dashboard.view", "production.view", "production.create", "production.edit", "production.target", "report.view", "report.create", "report.harvest",
     "attendance.view", "attendance.manage", "attendance.self", "attendance.location", "stock.view", "stock.move", "stock.request", "stock.receive", "stock.produce", "stock.take", "product.view",
-    "employee.view", "payroll.self", "partner.view", "borongan.view", "borongan.manage", "retur.manage", "refund.request", "kas.view",
+    "employee.view", "payroll.self", "partner.view", "borongan.view", "borongan.manage", "retur.manage", "refund.request", "kas.view", "ringkasan.view",
   ],
   PIC_CONTENT: ["dashboard.view", "product.view", "attendance.self", "payroll.self"],
   OPERATOR: [...OPERATOR_BASE, "report.create", "report.harvest", "stock.produce", "stock.take"],
@@ -183,7 +184,7 @@ export const MENU_GROUPS: { key: string; label: string; perms: Permission[]; on:
   { key: "employee", label: "Karyawan", perms: ["employee.view", "employee.manage"], on: ["employee.view"] },
   { key: "payroll", label: "Penggajian", perms: ["payroll.view", "payroll.manage", "payroll.approve", "payroll.self", "hrd.manage"], on: ["payroll.self"] },
   { key: "finance", label: "Transaksi", perms: ["finance.view", "finance.create", "finance.review", "finance.approve"], on: ["finance.view"] },
-  { key: "kas", label: "Kas & Bank (sederhana)", perms: ["kas.view", "kas.manage"], on: ["kas.view"] },
+  { key: "kas", label: "Kas & Bank (sederhana)", perms: ["kas.view", "kas.manage", "ringkasan.view"], on: ["kas.view"] },
   { key: "accounting", label: "Akuntansi & Analitik", perms: ["accounting.view", "accounting.post", "accounting.close"], on: ["accounting.view"] },
   { key: "settings", label: "Pengaturan", perms: ["settings.manage", "users.manage", "audit.view"], on: ["audit.view"] },
 ];

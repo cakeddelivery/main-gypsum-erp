@@ -3520,3 +3520,13 @@ model MarketplaceWdKas {
   createdBy    String
   createdAt    DateTime @default(now())
 }
+
+/// Nilai stok akhir bulan (potret nilai Stok Gudang sederhana) untuk menghitung laba sederhana = masuk − keluar ± perubahan nilai stok.
+model StokNilaiBulan {
+  id      String   @id @default(cuid())
+  /// "YYYY-MM"
+  bulan   String   @unique
+  nilai   BigInt
+  savedBy String
+  savedAt DateTime @default(now())
+}

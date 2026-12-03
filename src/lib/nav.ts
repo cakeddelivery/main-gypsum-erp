@@ -22,6 +22,7 @@ export const NAV: NavItem[] = [
   { href: "/kontrak", label: "Kontrak kerja", icon: "book", perms: ["hrd.manage", "payroll.self"] },
   { href: "/gaji", label: "Penggajian", icon: "wallet", perms: ["payroll.view", "payroll.self"] },
   { href: "/kas", label: "Kas & Bank", icon: "wallet", perms: ["kas.view"] },
+  { href: "/ringkasan", label: "Ringkasan Bulanan", icon: "chart", perms: ["ringkasan.view"] },
   { href: "/laporan/marketplace-dana", label: "Dana Marketplace", icon: "wallet", perms: ["kas.view"] },
   { href: "/hutang", label: "Hutang", icon: "book", perms: ["kas.view"] },
   { href: "/finance", label: "Transaksi", icon: "inbox", perms: ["finance.view"] },
