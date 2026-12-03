@@ -27,13 +27,13 @@ import { taskGroupName } from "@/lib/boronganKirim";
 import { shortTaskName } from "@/lib/boronganFlow";
 import { KlaimTab } from "./KlaimTab";
 import { menuTabs, pickTab, type TabContext } from "@/lib/boronganTabs";
-import { receiptDiff } from "@/lib/boronganReceipt";
+import { receiptDiff, receivingDivisionIds } from "@/lib/boronganReceipt";
 import { dateOnly } from "@/lib/time";
 import { confirmHandover, removePersonAction, removeResult, saveCoordinatorLogin, savePersonAction, savePointSettings, saveTask, sendHandover, voidDivisionReceipt, voidHandover } from "./actions";
 
 export const metadata = { title: "Borongan" };
 
-export default async function BoronganPage({ searchParams }: { searchParams: Promise<{ tab?: string; f?: string; dari?: string; sampai?: string }> }) {
+export default async function BoronganPage({ searchParams }: { searchParams: Promise<{ tab?: string; f?: string; dari?: string; sampai?: string; div?: string }> }) {
   const user = await requirePerm("borongan.view", "borongan.point", "borongan.manage", "borongan.driver");
   const sp = await searchParams;
   const scope = await boronganScope(prisma, user);
@@ -131,7 +131,7 @@ export default async function BoronganPage({ searchParams }: { searchParams: Pro
         </>
       )}
       {tab === "serah" && <HandoverTab scope={scope} pending={pending} filter={resultFilter} />}
-      {tab === "terima" && <ReceiptTab scope={scope} userId={user.id} from={sp.dari} to={sp.sampai} />}
+      {tab === "terima" && <ReceiptTab scope={scope} userId={user.id} from={sp.dari} to={sp.sampai} div={sp.div} />}
       {tab === "hasil" && <ResultsTab filter={{ ...resultFilter, ...taskFilter }} scope={scope} userId={user.id} />}
       {tab === "orang" && <PeopleTab people={people} points={points} manage={manage} canLogin={manage} tasks={tasks.filter((t) => t.active).map((t) => ({ id: t.id, name: t.name, division: divisionName.get(t.divisionId ?? "") ?? null }))} />}
       {tab === "tugas" && manage && (
@@ -487,11 +487,14 @@ function TasksTab({ tasks, items, divisions, kits }: { tasks: TaskRow[]; items: 
  * Penerimaan hasil borongan oleh divisi + selisih terhadap setoran koordinator (per barang & per titik).
  * Pengelola: semua divisi; anggota divisi: divisinya; koordinator: hanya titiknya.
  */
-async function ReceiptTab({ scope, userId, from, to }: { scope: Scope; userId: string; from?: string; to?: string }) {
+async function ReceiptTab({ scope, userId, from, to, div }: { scope: Scope; userId: string; from?: string; to?: string; div?: string }) {
   const isD = (x?: string) => !!x && /^\d{4}-\d{2}-\d{2}$/.test(x);
   const end = isD(to) ? to! : todayStr();
   const start = isD(from) ? from! : `${end.slice(0, 8)}01`;
-  const divisions = await prisma.division.findMany({ where: { active: true, pieceTasks: { some: { active: true, outputItemId: { not: null } } }, ...(scope.all || !scope.division ? {} : { id: scope.division.id }) }, orderBy: { code: "asc" } });
+  // Divisi PENERIMA (bukan divisi pencatat tugas): Packing menerima Single Pack hasil Assembling; Assembling menerima Cat Plastik; Giftbox menerima Cat Giftbox
+  const receivers = await receivingDivisionIds();
+  const allDivisions = await prisma.division.findMany({ where: { active: true, id: { in: receivers }, ...(scope.all || !scope.division ? {} : { id: scope.division.id }) }, orderBy: { code: "asc" } });
+  const divisions = div ? allDivisions.filter((d) => d.id === div) : allDivisions;
   const pointFilter = (p: { pointId: string }) => scope.all || !!scope.division || scope.pointIds.includes(p.pointId);
   const f = (n: number) => n.toLocaleString("id-ID");
   const canAdd = (d: string) => scope.all || scope.division?.id === d;
@@ -506,6 +509,7 @@ async function ReceiptTab({ scope, userId, from, to }: { scope: Scope; userId: s
         <input type="hidden" name="tab" value="terima" />
         <label><span className="label">Dari</span><input type="date" name="dari" defaultValue={start} className="input" /></label>
         <label><span className="label">Sampai</span><input type="date" name="sampai" defaultValue={end} className="input" /></label>
+        {allDivisions.length > 1 && <label><span className="label">Divisi penerima</span><select name="div" defaultValue={div ?? ""} className="input"><option value="">Semua divisi</option>{allDivisions.map((d) => <option key={d.id} value={d.id}>{d.name.replace(/^Divisi /, "")}</option>)}</select></label>}
         <button className="btn-secondary">Tampilkan</button>
       </form>
       <p className="text-sm text-slate-500">Setoran = catatan koordinator per pekerja (dasar upah). Diterima = rekap divisi per barang (masuk gudang). Selisih minus = belum/kurang diterima, plus = diterima lebih dari setoran. Sisa di titik = setoran yang belum diterima (semua tanggal).</p>
