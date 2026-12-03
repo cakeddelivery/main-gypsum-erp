@@ -6,7 +6,7 @@ import { autoCode } from "./codes";
 import { audit } from "./audit";
 import { lockKey } from "./actionToken";
 import { locationOfType, locationSettings, qtyAt, recordMovement, StockError } from "./stock";
-import { dapatDijual } from "./itemCatalog";
+import { dapatDijual, dikemasDiPacking } from "./itemCatalog";
 import { recipeMaterialCost } from "./hpp";
 
 type Tx = Prisma.TransactionClient;
@@ -101,7 +101,7 @@ export async function createSale(input: SaleInput, actor: Actor) {
     const locs = await locationSettings(tx);
     const { finished } = locs;
     if (!finished) throw new StockError("Lokasi gudang barang jadi belum diatur di Pengaturan");
-    const items = await tx.item.findMany({ where: { id: { in: t.rows.map((l) => l.itemId) } }, include: { product: { select: { id: true } } } });
+    const items = await tx.item.findMany({ where: { id: { in: t.rows.map((l) => l.itemId) } }, include: { product: { select: { id: true, type: true } } } });
     for (const l of t.rows) {
       const it = items.find((i) => i.id === l.itemId);
       if (!it) throw new StockError("Barang tidak ditemukan");
@@ -131,6 +131,14 @@ export async function createSale(input: SaleInput, actor: Actor) {
     const warnings: string[] = [];
     for (const l of t.rows) {
       const it = items.find((i) => i.id === l.itemId)!;
+      // Paket: komponen Single Pack sudah keluar ke HPP di laporan shift Packing → penjualan ini hanya pendapatan (tanpa stok & HPP, agar biaya tidak terhitung dua kali).
+      // unitCost baris = perkiraan biaya (harga rata-rata / resep) hanya untuk informasi margin; tidak dijurnal.
+      if (dikemasDiPacking(it.product?.type)) {
+        const info = Number(it.avgCost) > 0 ? Number(it.avgCost) : await recipeMaterialCost(l.itemId);
+        await tx.saleLine.create({ data: { saleId: sale.id, itemId: l.itemId, qty: l.qty, price: BigInt(Math.round(l.price)), amount: BigInt(l.amount), unitCost: BigInt(Math.round(info)) } });
+        warnings.push(`${it.name}: stok & HPP Paket dicatat dari laporan shift Packing, penjualan ini hanya mencatat pendapatan`);
+        continue;
+      }
       // Harga pokok rata-rata masih 0 (produksi belum diinput): cadangan dari resep produk, agar HPP tidak Rp0
       const fallbackUnitCost = Number(it.avgCost) > 0 ? null : { value: await recipeMaterialCost(l.itemId), note: "harga pokok dari resep" };
       const mv = await recordMovement(tx, { type: "PENGELUARAN", itemId: l.itemId, qty: l.qty, fromLocationId: locationOfType(it.type, locs)!, ref: number, note: `Penjualan ${customerName}`, date: input.date, allowNegative: true, hpp: true, fallbackUnitCost }, actor);
