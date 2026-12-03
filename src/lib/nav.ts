@@ -20,6 +20,7 @@ export const NAV: NavItem[] = [
   { href: "/kontrak", label: "Kontrak kerja", icon: "book", perms: ["hrd.manage", "payroll.self"] },
   { href: "/gaji", label: "Penggajian", icon: "wallet", perms: ["payroll.view", "payroll.self"] },
   { href: "/kas", label: "Kas & Bank", icon: "wallet", perms: ["kas.view"] },
+  { href: "/hutang", label: "Hutang", icon: "book", perms: ["kas.view"] },
   { href: "/finance", label: "Transaksi", icon: "inbox", perms: ["finance.view"] },
   { href: "/akuntansi", label: "Akuntansi", icon: "book", perms: ["accounting.view"] },
   { href: "/pengaturan", label: "Pengaturan", icon: "cog", perms: ["settings.manage", "users.manage", "telegram.manage", "audit.view"] },
@@ -28,7 +29,7 @@ export const NAV: NavItem[] = [
 /** Label pendek untuk navigasi bawah (mobile) */
 const SHORT_LABEL: Record<string, string> = {
   "/": "Beranda", "/analitik": "Analitik", "/laporan": "Laporan", "/absensi": "Absen", "/stok": "Stok", "/produk": "Produk",
-  "/finance": "Transaksi", "/kas": "Kas", "/akuntansi": "Akuntansi", "/gaji": "Gaji", "/karyawan": "Karyawan", "/pengaturan": "Setelan", "/borongan": "Borongan", "/penjualan": "Jual", "/retur": "Retur",
+  "/finance": "Transaksi", "/kas": "Kas", "/hutang": "Hutang", "/akuntansi": "Akuntansi", "/gaji": "Gaji", "/karyawan": "Karyawan", "/pengaturan": "Setelan", "/borongan": "Borongan", "/penjualan": "Jual", "/retur": "Retur",
 };
 
 /** 5 menu prioritas per role untuk navigasi bawah di layar HP (urut kiri → kanan) */
