@@ -10,6 +10,7 @@ import { taskGroupName } from "./boronganKirim";
 import { pointConfig, taskKits } from "./boronganSetup";
 import { sendPush, type PushPayload } from "./push";
 import { withField } from "./fieldError";
+import { pendingReceipts } from "./shiftReceipt";
 
 /**
  * ALUR BORONGAN BARU (menggantikan serah terima KIRIM → konfirmasi titik → KEMBALI yang sering terlewat):
@@ -419,7 +420,18 @@ async function dispatchTx(tx: Tx, number: string, day: string, input: Omit<Shipm
     const item = items.find((i) => i.id === itemId);
     if (!item) throw new BoronganError("Bahan tidak ditemukan");
     const warehouseId = await warehouseFor(tx, item.type);
-    await recordMovement(tx, { type: "TRANSFER", itemId, qty: l.qty, fromLocationId: warehouseId, toLocationId: to, ref: `KRM:${number}`, note: `Kiriman ${number} ${input.mode === "DRIVER" ? "naik ke mobil driver" : `diantar ke ${points[0].name}`}`, date: new Date(`${day}T05:00:00.000Z`) }, actor);
+    // Barang masuk yang diinput divisi di laporan shift tetapi BELUM ditautkan ke Pembelian: fisiknya sudah ada di gudang, stok sistem belum bertambah.
+    // Selama saldo gudang + barang masuk itu cukup, kiriman boleh jalan (saldo gudang minus sementara, pulih otomatis saat barang masuk ditautkan di Stok › Pembelian)
+    let pendingNote = "";
+    let allowNegative = false;
+    if (item.type === "BAHAN_BAKU") {
+      const avail = await qtyAt(tx, itemId, warehouseId);
+      if (avail < l.qty - 0.0005) {
+        const pend = (await pendingReceipts(tx, [itemId], new Date())).reduce((a, x) => a + Number(x.qty), 0);
+        if (avail + pend >= l.qty - 0.0005) { allowNegative = true; pendingNote = ` · menunggu ${Math.round(pend * 1000) / 1000} ${item.unit} barang masuk laporan ditautkan ke Pembelian`; }
+      }
+    }
+    await recordMovement(tx, { type: "TRANSFER", itemId, qty: l.qty, fromLocationId: warehouseId, toLocationId: to, allowNegative, ref: `KRM:${number}`, note: `Kiriman ${number} ${input.mode === "DRIVER" ? "naik ke mobil driver" : `diantar ke ${points[0].name}`}${pendingNote}`, date: new Date(`${day}T05:00:00.000Z`) }, actor);
     rows.push({ itemId, warehouseId, qty: new Prisma.Decimal(l.qty), support: l.support });
   }
   return { pointIds, driverId, rows, points };
