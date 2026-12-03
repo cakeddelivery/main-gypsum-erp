@@ -5,6 +5,11 @@ import type { ItemType, Prisma } from "@prisma/client";
  * menjadi barang produk katalog (Single Pack bertipe setengah jadi tetap dijual satuan / jadi komponen paket).
  */
 export const DIJUAL_WHERE: Prisma.ItemWhereInput = { OR: [{ type: "BARANG_JADI" }, { type: "BARANG_DALAM_PROSES", product: { isNot: null } }] };
+/**
+ * Produk yang pengirimannya DICATAT DI LAPORAN SHIFT PACKING (Paket 12/24/48/96: komponen Single Pack keluar ke HPP di laporan Packing; stok Paket tidak pernah diproduksi).
+ * Penjualan (offline/bot) produk ini hanya mencatat pendapatan: tidak mengurangi stok Paket dan tidak membukukan HPP lagi (HPP sudah dari laporan Packing).
+ */
+export const dikemasDiPacking = (productType: string | null | undefined) => /^PAKET_/i.test(productType ?? "");
 export const dapatDijual = (it: { type: ItemType | string; product?: unknown | null }, adaProduk = !!it.product) => it.type === "BARANG_JADI" || (it.type === "BARANG_DALAM_PROSES" && adaProduk);
 
 /** Satuan beli / satuan stok (permintaan owner 30/10/2026) */
