@@ -76,10 +76,11 @@ export async function diagnosaTipeItem(db: Db, skus: string[]): Promise<TipeItem
   return out;
 }
 
-export type ReklasRow = { itemId: string; sku: string; name: string; dari: ItemType; ke: ItemType; qty: number; avgCost: number; nilai: number; sudah: boolean };
+export type ReklasRow = { itemId: string; sku: string; name: string; dari: ItemType; ke: ItemType; qty: number; avgCost: number; /** + = Dr akun jenis baru / Cr akun jenis lama; − = kebalikannya (saldo GL barang di akun lama negatif) */ nilai: number; sudah: boolean; dasar: "stok" | "gl" };
 
 /** Rencana reklas jurnal persediaan untuk barang yang jenisnya sudah berubah (nilai = total qty × harga rata-rata). Idempoten (sourceId tetap per barang & arah). */
-export async function planReklasTipe(db: Db, skus: string[], dari: ItemType): Promise<ReklasRow[]> {
+export async function planReklasTipe(db: Db, skus: string[], dari: ItemType, dasar: "stok" | "gl" = "stok"): Promise<ReklasRow[]> {
+  const gl = dasar === "gl" ? new Map((await (await import("./persediaanItem")).diagnosaPersediaanItem(db, skus)).map((r) => [r.sku, r.glPerAkun])) : null;
   const items = await db.item.findMany({ where: { sku: { in: skus } }, orderBy: { sku: "asc" } });
   const rows: ReklasRow[] = [];
   for (const it of items) {
@@ -90,7 +91,7 @@ export async function planReklasTipe(db: Db, skus: string[], dari: ItemType): Pr
     ]);
     const qty = r3(Number(masuk._sum.qty ?? 0) - Number(keluar._sum.qty ?? 0));
     const sudah = !!(await db.journal.findFirst({ where: { source: REKLAS_TIPE_SOURCE, sourceId: `${it.id}:${dari}>${it.type}` }, select: { id: true } }));
-    rows.push({ itemId: it.id, sku: it.sku, name: it.name, dari, ke: it.type, qty, avgCost: Number(it.avgCost), nilai: qty > 0 ? Math.round(qty * Number(it.avgCost)) : 0, sudah });
+    rows.push({ itemId: it.id, sku: it.sku, name: it.name, dari, ke: it.type, qty, avgCost: Number(it.avgCost), nilai: gl ? Math.round(gl.get(it.sku)?.[INVENTORY_COA[dari]] ?? 0) : qty > 0 ? Math.round(qty * Number(it.avgCost)) : 0, sudah, dasar });
   }
   return rows;
 }
@@ -98,10 +99,11 @@ export async function planReklasTipe(db: Db, skus: string[], dari: ItemType): Pr
 export async function terapkanReklasTipe(tx: Prisma.TransactionClient, rows: ReklasRow[], actor: { id: string; name: string }) {
   let n = 0;
   for (const r of rows) {
-    if (r.sudah || r.nilai <= 0 || INVENTORY_COA[r.dari] === INVENTORY_COA[r.ke]) continue;
+    if (r.sudah || r.nilai === 0 || (r.dasar === "stok" && r.nilai < 0) || INVENTORY_COA[r.dari] === INVENTORY_COA[r.ke]) continue;
+    const v = Math.abs(r.nilai);
     await postJournal(tx, {
-      date: new Date(), description: `Reklasifikasi persediaan ${r.sku} ${r.name}: jenis ${r.dari} → ${r.ke}`, source: REKLAS_TIPE_SOURCE, sourceId: `${r.itemId}:${r.dari}>${r.ke}`, actor,
-      lines: [{ accountCode: INVENTORY_COA[r.ke], debit: r.nilai }, { accountCode: INVENTORY_COA[r.dari], credit: r.nilai }],
+      date: new Date(), description: `Reklasifikasi persediaan ${r.sku} ${r.name}: jenis ${r.dari} → ${r.ke}${r.dasar === "gl" ? " (saldo GL barang)" : ""}`, source: REKLAS_TIPE_SOURCE, sourceId: `${r.itemId}:${r.dari}>${r.ke}`, actor,
+      lines: r.nilai > 0 ? [{ accountCode: INVENTORY_COA[r.ke], debit: v }, { accountCode: INVENTORY_COA[r.dari], credit: v }] : [{ accountCode: INVENTORY_COA[r.dari], debit: v }, { accountCode: INVENTORY_COA[r.ke], credit: v }],
     });
     await audit(actor, "REKLAS_TIPE_ITEM", "Item", r.itemId, { sku: r.sku, dari: r.dari, ke: r.ke, nilai: r.nilai }, tx);
     n++;

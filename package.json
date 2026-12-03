@@ -43,6 +43,7 @@
     "koreksi:lpg-reklas": "tsx scripts/koreksi-lpg-reklas.ts",
     "cek:stok-akhir-divisi": "tsx scripts/cek-stok-akhir-divisi.ts",
     "koreksi:lokasi-stok": "tsx scripts/koreksi-lokasi-stok.ts",
+    "diagnosa:persediaan-item": "tsx scripts/diagnosa-persediaan-item.ts",
     "diagnosa:stok-negatif": "tsx scripts/diagnosa-stok-negatif.ts",
     "diagnosa:tipe-item": "tsx scripts/diagnosa-tipe-item.ts",
     "koreksi:reklas-tipe": "tsx scripts/koreksi-reklas-tipe.ts",
