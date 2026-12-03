@@ -13,6 +13,11 @@ export type PersediaanItem = {
   /** Saldo GL yang menempel ke barang ini per akun persediaan (STOK + BORONGAN + pembaliknya) */ glPerAkun: Record<string, number>; glTotal: number;
   /** Jenis sekarang ≠ akun tempat nilainya tercatat: saldo GL yang perlu direklas ke akun jenis sekarang (+ = Dr akun jenis sekarang / Cr akun lama) */ reklas: { dari: string; ke: string; nilai: number }[];
   catatan: string[];
+  /** PERKIRAAN bagian stok awal (ref AWAL / CUTOVER / STOK_AWAL / SALDO) yang dibukukan sebagai jurnal massal (tidak menempel per barang) = nilai mutasi stok awal − jurnal yang sudah menempel */
+  awalEstimasi: number;
+  /** Saldo GL menempel + perkiraan stok awal */ glDenganAwal: number;
+  /** Nilai stok − glDenganAwal: + = GL (dengan stok awal) lebih kecil dari stok (persediaan kurang), − = GL lebih besar dari stok */ selisihNilai: number;
+  /** Nilai HPP yang dibukukan lewat keluaran barang ini (LPH / JUAL / OPN …) = batas koreksi HPP berlebih */ hppKeluar: number;
 };
 
 /**
@@ -66,6 +71,9 @@ export async function diagnosaPersediaanItem(db: Db, skus: string[]): Promise<Pe
     // (d) reklas jenis barang (koreksi:reklas-tipe / ganti jenis lewat Master data): jurnal source KOREKSI_TIPE_ITEM, sourceId diawali id barang
     const rk = await db.journal.findMany({ where: { source: "KOREKSI_TIPE_ITEM", sourceId: { startsWith: `${it.id}:` } }, select: { id: true } });
     for (const l of rk.length ? await db.journalLine.findMany({ where: { journalId: { in: rk.map((j) => j.id) }, accountId: { in: accs.map((a) => a.id) } }, select: { accountId: true, debit: true, credit: true } }) : []) addJ(codeOf.get(l.accountId)!, "REKLAS", Number(l.debit) - Number(l.credit));
+    // (e) koreksi HPP Single Pack (koreksi:hpp-single-pack)
+    const kh = await db.journal.findMany({ where: { source: "KOREKSI_HPP_SINGLE_PACK", sourceId: { startsWith: `${it.id}:` } }, select: { id: true } });
+    for (const l of kh.length ? await db.journalLine.findMany({ where: { journalId: { in: kh.map((j) => j.id) }, accountId: { in: accs.map((a) => a.id) } }, select: { accountId: true, debit: true, credit: true } }) : []) addJ(codeOf.get(l.accountId)!, "KOREKSI-HPP", Number(l.debit) - Number(l.credit));
     const keys = new Set([...mutasi.keys(), ...jurnal.keys()]);
     const rows: PersediaanRow[] = [...keys].map((k) => {
       const [akun, g] = [k.slice(0, k.indexOf("|")), k.slice(k.indexOf("|") + 1)];
@@ -78,7 +86,11 @@ export async function diagnosaPersediaanItem(db: Db, skus: string[]): Promise<Pe
     const reklas = Object.entries(glPerAkun).filter(([a, v]) => a !== akunJenis && Math.abs(v) > 1).map(([a, v]) => ({ dari: a, ke: akunJenis, nilai: r0(v) }));
     const catatan = ["Jurnal laporan shift (LAPORAN_SHIFT: nilai bahan resep, setengah jadi bernilai resep) dan stok awal massal tidak menempel per barang: tidak ikut di kolom jurnal.", "Kolom mutasi memakai harga SAAT mutasi (bukan harga rata-rata sekarang); nilai stok = qty × harga rata-rata sekarang."];
     if (reklas.length) catatan.push(`Nilai tercatat di akun selain akun jenis (${akunJenis}): reklas ${reklas.map((r) => `${r.dari} → ${r.ke} Rp ${r.nilai.toLocaleString("id-ID")}`).join(", ")}.`);
-    out.push({ sku: it.sku, name: it.name, type: it.type, akunJenis, avgCost: Number(it.avgCost), qty: Math.round(qty * 1000) / 1000, nilaiStok: r0(qty * Number(it.avgCost)), rows, glPerAkun, glTotal, reklas, catatan });
+    const AWAL = new Set(["AWAL", "CUTOVER", "STOK_AWAL", "SALDO"]);
+    const awalEstimasi = Math.max(0, rows.filter((r) => AWAL.has(r.grup)).reduce((a, r) => a + r.mutasi - r.jurnal, 0));
+    const nilaiStok = r0(qty * Number(it.avgCost));
+    const hppKeluar = Math.abs(rows.filter((r) => ["LPH", "JUAL", "OPN"].includes(r.grup) && r.mutasi < 0).reduce((a, r) => a + r.mutasi, 0));
+    out.push({ sku: it.sku, name: it.name, type: it.type, akunJenis, avgCost: Number(it.avgCost), qty: Math.round(qty * 1000) / 1000, nilaiStok, rows, glPerAkun, glTotal, reklas, catatan, awalEstimasi, glDenganAwal: glTotal + awalEstimasi, selisihNilai: nilaiStok - (glTotal + awalEstimasi), hppKeluar });
   }
   return out;
 }
