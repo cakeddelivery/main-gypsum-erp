@@ -3334,3 +3334,84 @@ model DuplicateDismissal {
 
   @@unique([kind, keyA, keyB])
 }
+
+// ===== Buku Kas & Bank sederhana (mode sederhana): BUKAN jurnal akuntansi; rekening & kategori dikelola Owner lewat UI =====
+
+/// Rekening (bank / e-wallet) buku kas sederhana; nama & keterangan diisi Owner (tidak ada rekening bawaan di kode)
+model KasRekening {
+  id             String       @id @default(cuid())
+  name           String
+  /// BANK | EWALLET (bebas, hanya label)
+  kind           String       @default("BANK")
+  /// Keterangan bebas (mis. 4 digit akhir); opsional
+  note           String?
+  active         Boolean      @default(true)
+  sortOrder      Int          @default(0)
+  /// Saldo awal pada tanggal mulai buku (setting kas_mulai)
+  openingBalance BigInt       @default(0)
+  openingSetAt   DateTime?
+  openingSetBy   String?
+  createdAt      DateTime     @default(now())
+  entries        KasCatatan[]
+  checks         KasCocok[]
+}
+
+model KasKategori {
+  id        String       @id @default(cuid())
+  name      String
+  /// MASUK | KELUAR
+  direction String
+  active    Boolean      @default(true)
+  sortOrder Int          @default(0)
+  createdAt DateTime     @default(now())
+  entries   KasCatatan[]
+}
+
+/// Catatan kas masuk / keluar (satu baris per rekening); transfer antar rekening = dua baris ber-transferId sama. Hapus = soft delete (deletedAt) + audit.
+model KasCatatan {
+  id           String       @id @default(cuid())
+  number       String       @unique
+  date         DateTime
+  rekeningId   String
+  rekening     KasRekening  @relation(fields: [rekeningId], references: [id])
+  /// MASUK | KELUAR
+  direction    String
+  kategoriId   String?
+  kategori     KasKategori? @relation(fields: [kategoriId], references: [id])
+  amount       BigInt
+  note         String?
+  photoPath    String?
+  photoMime    String?
+  transferId   String?
+  /// Sumber otomatis (mis. HUTANG_BAYAR, BORONGAN_FEE, MARKETPLACE_DANA) + id dokumennya
+  refType      String?
+  refId        String?
+  createdBy    String
+  createdAt    DateTime     @default(now())
+  updatedBy    String?
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+  deletedBy    String?
+  deleteReason String?
+
+  @@index([rekeningId, date])
+  @@index([date])
+  @@index([transferId])
+  @@index([refType, refId])
+}
+
+/// Riwayat "cocokkan saldo": saldo sistem vs saldo di aplikasi bank
+model KasCocok {
+  id          String      @id @default(cuid())
+  rekeningId  String
+  rekening    KasRekening @relation(fields: [rekeningId], references: [id])
+  tanggal     DateTime
+  saldoSistem BigInt
+  saldoReal   BigInt
+  selisih     BigInt
+  note        String?
+  createdBy   String
+  createdAt   DateTime    @default(now())
+
+  @@index([rekeningId, createdAt])
+}
