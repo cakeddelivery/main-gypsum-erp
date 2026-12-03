@@ -19,9 +19,10 @@ const n = (x: number) => Math.round(x).toLocaleString("id-ID");
     console.log("   akun      jenis ref       mutasi         jurnal         selisih");
     for (const x of r.rows) console.log(`   ${x.akun}  ${x.grup.padEnd(14)} ${n(x.mutasi).padStart(12)} ${n(x.jurnal).padStart(14)} ${n(x.selisih).padStart(14)}`);
     console.log(`   saldo GL yang menempel: ${Object.entries(r.glPerAkun).map(([a, v]) => `${a} Rp ${n(v)}`).join(" · ") || "-"} · total Rp ${n(r.glTotal)} (nilai stok Rp ${n(r.nilaiStok)})`);
+    console.log(`   perkiraan stok awal massal (tidak menempel): Rp ${n(r.awalEstimasi)} → GL + stok awal Rp ${n(r.glDenganAwal)} · selisih terhadap nilai stok Rp ${n(r.selisihNilai)} (+ = persediaan kurang; HPP keluaran Rp ${n(r.hppKeluar)})`);
     for (const k of r.reklas) console.log(`   ► reklas usulan: ${k.dari} → ${k.ke} Rp ${n(k.nilai)}  (npm run koreksi:reklas-tipe -- --sku=${r.sku} --dari=<JENIS_LAMA> --dasar=gl)`);
     for (const [a, v] of Object.entries(r.glPerAkun)) gl[a] = (gl[a] ?? 0) + v;
   }
   console.log(`\nTOTAL semua barang di atas, saldo GL menempel: ${Object.entries(gl).map(([a, v]) => `${a} Rp ${n(v)}`).join(" · ") || "-"} · nilai stok Rp ${n(rows.reduce((a, r) => a + r.nilaiStok, 0))}`);
-  console.log("Catatan: jurnal laporan shift & stok awal massal tidak menempel per barang (lihat vonis rekon per akun di npm run cek:rekonsiliasi-persediaan).");
+  console.log("Catatan: jurnal laporan shift & stok awal massal tidak menempel per barang (lihat vonis rekon per akun di npm run cek:rekonsiliasi-persediaan). Koreksi selisih: npm run koreksi:hpp-single-pack (pratinjau).");
 })().catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => prisma.$disconnect());
