@@ -4,6 +4,7 @@ import { prisma } from "./db";
 import { COA, postJournal, reverseJournal, reversalDate } from "./accounting";
 import { locationSettings, recordMovement, reverseMovementsByRef, usageAccountCode } from "./stock";
 import { satukanLokasiBarang } from "./lokasiStok";
+import { postWorkshopTx } from "./produksiWorkshop";
 import { applyOwnOverhead, overheadCreditLines } from "./overheadFullCost";
 import { isTemplate, plannedFlow, shiftEndAt, type FlowStep, type WorkData } from "./shiftReport";
 
@@ -73,7 +74,7 @@ async function reverseVersion(tx: Tx, reportId: string, v: number, actor: Actor)
   const moves = await tx.stockMovement.findMany({ where: { ref }, select: { id: true } });
   await reverseMovementsByRef(tx, ref, `BATAL-${ref}`, "Revisi laporan shift (hasil kerja)", actor, { keepDate: true });
   const journals = await tx.journal.findMany({
-    where: { reversalOfId: null, OR: [{ source: FLOW_SOURCE, sourceId: { in: [`${reportId}:${v}`, `${reportId}:${v}:wip`] } }, { source: "STOK", sourceId: { in: moves.map((m) => m.id) } }] },
+    where: { reversalOfId: null, OR: [{ source: FLOW_SOURCE, sourceId: { in: [`${reportId}:${v}`, `${reportId}:${v}:wip`, `${reportId}:${v}:ws`] } }, { source: "STOK", sourceId: { in: moves.map((m) => m.id) } }] },
   });
   for (const j of journals) await reverseJournal(tx, j.id, await reversalDate(tx, j.date), actor, "Revisi laporan shift");
 }
@@ -153,6 +154,12 @@ export async function postShiftWork(reportId: string, actor: Actor, now: Date = 
       const wipKind = s.kind === "kering" || s.kind === "basah";
       // Lokasi menurut JENIS barang: Single Pack bertipe setengah jadi tetap di gudang setengah jadi walau langkahnya "jadi" (penerimaan divisi memakai aturan yang sama)
       const loc = wipKind || itemTypes.get(itemId) === "BARANG_DALAM_PROSES" ? wip : finished;
+      // Assembling workshop (produksi sendiri, bukan borongan): bahan resep keluar, Single Pack masuk; jurnal pindah antar akun persediaan (tanpa upah borongan)
+      if (template === "ASSEMBLING" && s.kind === "jadi" && s.dir === "in") {
+        await postWorkshopTx(tx, { outputItemId: itemId, qty: s.qty, date: at, ref, note: `${note}: Assembling workshop`, lenient: true, journal: { source: FLOW_SOURCE, sourceId: `${r.id}:${v}:ws`, description: `${note}: Assembling workshop (bahan → Single Pack)` } }, actor);
+        posted++;
+        continue;
+      }
       if (s.dir === "in") {
         const wipCost = wipKind ? wipTargets.get(itemId)?.total : undefined;
         // Overhead resep milik barang ini sendiri dikapitalisasi sebatas beban aktual bulan itu (sisanya tetap beban periode)
