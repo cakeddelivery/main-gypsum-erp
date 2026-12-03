@@ -98,6 +98,7 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       await mk("3900-05-05", 999, "DRAFT");
       const baru = (await fisikDariLaporan(tx)).find((f) => f.variant === "COWOK")!;
       expect(baru).toMatchObject({ itemSku: T.sku, qty: 222 });
+      expect(baru.waktu).toBeInstanceOf(Date); // selesai shift laporan (dibatasi "sekarang" untuk laporan bertanggal masa depan)
       expect(baru.sumber).toMatch(/3900-05-03/);
       expect((await fisikDariLaporan(tx, "3900-05-02")).find((f) => f.variant === "COWOK")).toMatchObject({ qty: 111 });
     });
@@ -147,6 +148,29 @@ describe("Diagnosis alur Single Pack + koreksi saldo", () => {
       const after = await planOpnameSinglePack(tx, { COWOK: 60 });
       expect(after[0]).toMatchObject({ sekarang: 77, delta: -17, terbelah: false });
       expect(after[0].gudang).toEqual([expect.objectContaining({ lokasiId: wip, qty: 77 })]);
+    });
+  });
+  it("opname dengan WAKTU HITUNG: mutasi gudang sesudah waktu hitung bukan selisih; opname sebelumnya tidak dihitung (idempoten)", async () => {
+    await inRollback(async (tx) => {
+      const { T } = await setup(tx);
+      const fin = (await locationSettings(tx)).finished!;
+      const T0 = new Date(Date.UTC(3901, 4, 1, 10, 0)); // waktu hitung
+      const mv = (qty: number, dir: "in" | "out", at: Date, ref: string) => tx.stockMovement.create({ data: { type: "PENYESUAIAN", itemId: T.id, ...(dir === "in" ? { toLocationId: fin } : { fromLocationId: fin }), qty, unitCost: 1000, createdBy: "t", ref, date: at } });
+      await mv(90, "in", new Date(T0.getTime() - 3600_000), `AWAL:${tag}`); // saldo 90 saat dihitung
+      await mv(50, "in", new Date(T0.getTime() + 3600_000), `SETORAN:${tag}`); // setoran SESUDAH hitung → sekarang 140
+      await mv(5, "out", new Date(T0.getTime() + 7200_000), `JUAL:${tag}`); // sekarang 135
+      // fisik 100 pada T0: diharapkan sekarang = 100 + 50 − 5 = 145 → selisih +10 (bukan −35)
+      const cek: Parameters<typeof planOpnameSinglePack>[2] = [];
+      const p = await planOpnameSinglePack(tx, { COWOK: 100 }, cek, { COWOK: T0 });
+      expect(p[0]).toMatchObject({ sekarang: 135, fisik: 100, netSesudah: 45, diharapkan: 145, delta: 10, nilai: 10_000 });
+      expect(p[0].mutasiSesudah.map((m) => m.qty)).toEqual([50, -5]);
+      // tanpa waktu: dianggap dihitung sekarang → −35 (perilaku lama)
+      expect((await planOpnameSinglePack(tx, { COWOK: 100 }))[0]).toMatchObject({ delta: -35, netSesudah: 0 });
+      // simpan opname (dibukukan sekarang, ref OPN:SP): ulang pratinjau = tidak ada selisih, dan opname itu tidak muncul sebagai mutasi sesudah
+      await recordMovement(tx, { type: "PENYESUAIAN", itemId: T.id, fromLocationId: fin, qty: 10, increase: true, allowNegative: true, ref: "OPN:SP:COWOK", date: new Date() }, { id: "t", name: "t" });
+      const c2: Parameters<typeof planOpnameSinglePack>[2] = [];
+      expect(await planOpnameSinglePack(tx, { COWOK: 100 }, c2, { COWOK: T0 })).toHaveLength(0);
+      expect(c2![0].mutasiSesudah).toHaveLength(2);
     });
   });
 });
