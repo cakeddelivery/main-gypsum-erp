@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { COA } from "@/lib/accounting";
 import { locationSettings, qtyAt, recordMovement } from "@/lib/stock";
 import { flowLines, parseWork, personRecap, plannedFlow, splitEven, summaryOf, targetLine, targetOf, workLines, type WorkData } from "@/lib/shiftReport";
-import { FLOW_SETTING, flowItem, postShiftWork } from "@/lib/shiftReportFlow";
+import { CUTOVER_SETTING, FLOW_SETTING, flowItem, postShiftWork } from "@/lib/shiftReportFlow";
 import { recordProductionEntry } from "@/lib/productionEntry";
 import { dateOnly, jakartaDateTime } from "@/lib/time";
 
@@ -130,8 +130,16 @@ describe("Posting hasil kerja laporan shift ke stok", () => {
     const product = await prisma.product.findFirstOrThrow();
     const input = { date: "2027-10-04", shiftId: s1, divisionId: d.id, employeeId: emp.id, stage: "ASSEMBLING", productId: product.id, qtyGood: 1, qtyReject: 0, rejectReason: null };
     await expect(recordProductionEntry(input, { id: actor.id, name: "Admin", role: "ADMIN", employeeId: null, divisionId: null })).rejects.toThrow(/Laporan Shift/);
-    // Tahap lain tetap boleh
-    await expect(recordProductionEntry({ ...input, stage: "FILLING_CAT" }, { id: actor.id, name: "Admin", role: "ADMIN", employeeId: null, divisionId: null })).resolves.toBeTruthy();
+    // Tahap lain tetap boleh SEBELUM tanggal cut-over stok terpadu (setelah cut-over semua tahap dikunci untuk non-Owner). Cut-over diatur ke masa depan
+    // agar tes tidak bergantung pada tanggal hari ini (tes ini gagal setelah 1 Des 2026 saat cut-over bawaan terlewati)
+    const prevCut = (await prisma.setting.findUnique({ where: { key: CUTOVER_SETTING } }))?.value ?? null;
+    await prisma.setting.upsert({ where: { key: CUTOVER_SETTING }, create: { key: CUTOVER_SETTING, value: "2999-01-01" }, update: { value: "2999-01-01" } });
+    try {
+      await expect(recordProductionEntry({ ...input, stage: "FILLING_CAT" }, { id: actor.id, name: "Admin", role: "ADMIN", employeeId: null, divisionId: null })).resolves.toBeTruthy();
+    } finally {
+      if (prevCut == null) await prisma.setting.deleteMany({ where: { key: CUTOVER_SETTING } });
+      else await prisma.setting.update({ where: { key: CUTOVER_SETTING }, data: { value: prevCut } });
+    }
     await prisma.setting.update({ where: { key: FLOW_SETTING }, data: { value: "false" } });
   });
 });
