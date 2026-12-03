@@ -61,46 +61,70 @@ export async function workshopPlan(db: Db, itemId: string, qty: number): Promise
 export type WorkshopKind = "WSP" | "RAS";
 export type WorkshopInput = { outputItemId: string; qty: number; date?: Date; note?: string | null; kind?: WorkshopKind; /** Qty bahan AKTUAL (satuan stok) bila beda dari resep; kunci = itemId */ actual?: Record<string, number>; /** Komponen pengganti di luar resep (satuan stok) */ extra?: { itemId: string; qty: number }[] };
 
-export async function recordWorkshop(input: WorkshopInput, actor: Actor) {
-  const date = input.date ?? new Date();
-  return prisma.$transaction(async (tx) => {
-    const plan = await workshopPlan(tx, input.outputItemId, input.qty);
-    const locs = await locationSettings(tx);
-    const outLoc = locOf(plan.output.type, locs);
-    if (!outLoc) throw new StockError("Lokasi gudang belum diatur di Pengaturan");
-    const kind = input.kind ?? "WSP";
-    const number = await nextNumber(tx, kind, date);
-    const ref = `${kind}:${number}`;
-    const note = `${kind === "RAS" ? "Rakit ulang" : "Produksi workshop"} ${plan.output.name} × ${input.qty}${input.note ? ` · ${input.note}` : ""}`;
-    const used = new Map<ItemType, number>();
-    let total = 0;
-    const extraItems = input.extra?.length ? await tx.item.findMany({ where: { id: { in: input.extra.map((e) => e.itemId) } } }) : [];
-    const lines = [...plan.lines, ...(input.extra ?? []).filter((e) => e.qty > 0).map((e) => { const it = extraItems.find((x) => x.id === e.itemId); if (!it) throw new StockError("Komponen pengganti tidak ditemukan"); return { itemId: it.id, name: it.name, unit: it.unit, type: it.type, perUnit: 0, planned: round3(e.qty), available: 0 } satisfies PlanLine; })];
-    for (const l of lines) {
-      const q = round3(input.actual?.[l.itemId] ?? l.planned);
-      if (!(q >= 0)) throw new StockError(`Qty bahan ${l.name} tidak valid`);
-      if (q === 0) continue;
-      const loc = locOf(l.type, locs);
-      if (!loc) throw new StockError("Lokasi gudang belum diatur di Pengaturan");
-      const mv = await recordMovement(tx, { type: "KONSUMSI_PRODUKSI", itemId: l.itemId, qty: q, fromLocationId: loc, ref, note, date }, actor);
-      const value = Math.round(q * Number(mv.unitCost));
-      total += value;
-      used.set(l.type, (used.get(l.type) ?? 0) + value);
-    }
-    if (total <= 0) throw new StockError("Bahan terpakai bernilai Rp 0: isi harga bahan (pembelian / stok awal) dulu agar nilai hasil benar");
-    const oh = await applyOwnOverhead(tx, plan.output.id, input.qty, date);
-    const value = total + oh.total;
-    await recordMovement(tx, { type: "HASIL_PRODUKSI", itemId: plan.output.id, qty: input.qty, toLocationId: outLoc, unitCost: Math.round(value / input.qty), ref, note, date }, actor);
+export type PostWorkshopArgs = {
+  outputItemId: string; qty: number; date: Date; ref: string; note: string; kind?: WorkshopKind; actual?: Record<string, number>; extra?: { itemId: string; qty: number }[];
+  /** Jurnal pindah antar akun persediaan: sumber, id sumber, uraian */ journal: { source: string; sourceId: string; description: string };
+  /**
+   * Mode laporan shift: bahan boleh minus (stok sistem bisa belum akurat; hitungan stok akhir yang meluruskan) dan nilai bahan Rp 0 tidak menggagalkan laporan
+   * (hasil masuk dengan harga rata-rata sekarang, tanpa jurnal). Bawaan (false) = menolak bahan bernilai Rp 0.
+   */
+  lenient?: boolean;
+};
+
+/** Inti produksi workshop di dalam transaksi: bahan resep KELUAR (KONSUMSI_PRODUKSI), hasil MASUK (HASIL_PRODUKSI bernilai bahan + overhead), jurnal antar akun persediaan */
+export async function postWorkshopTx(tx: Prisma.TransactionClient, a: PostWorkshopArgs, actor: Actor) {
+  const plan = await workshopPlan(tx, a.outputItemId, a.qty);
+  const locs = await locationSettings(tx);
+  const outLoc = locOf(plan.output.type, locs);
+  if (!outLoc) throw new StockError("Lokasi gudang belum diatur di Pengaturan");
+  const used = new Map<ItemType, number>();
+  let total = 0;
+  const extraItems = a.extra?.length ? await tx.item.findMany({ where: { id: { in: a.extra.map((e) => e.itemId) } } }) : [];
+  const lines = [...plan.lines, ...(a.extra ?? []).filter((e) => e.qty > 0).map((e) => { const it = extraItems.find((x) => x.id === e.itemId); if (!it) throw new StockError("Komponen pengganti tidak ditemukan"); return { itemId: it.id, name: it.name, unit: it.unit, type: it.type, perUnit: 0, planned: e.qty, available: 0 } as PlanLine; })];
+  for (const l of lines) {
+    const q = round3(a.actual?.[l.itemId] ?? l.planned);
+    if (!(q >= 0)) throw new StockError(`Qty bahan ${l.name} tidak valid`);
+    if (q === 0) continue;
+    const loc = locOf(l.type, locs);
+    if (!loc) throw new StockError("Lokasi gudang belum diatur di Pengaturan");
+    const mv = await recordMovement(tx, { type: "KONSUMSI_PRODUKSI", itemId: l.itemId, qty: q, fromLocationId: loc, allowNegative: a.lenient, ref: a.ref, note: a.note, date: a.date }, actor);
+    const value = Math.round(q * Number(mv.unitCost));
+    total += value;
+    used.set(l.type, (used.get(l.type) ?? 0) + value);
+  }
+  if (total <= 0 && !a.lenient) throw new StockError("Bahan terpakai bernilai Rp 0: isi harga bahan (pembelian / stok awal) dulu agar nilai hasil benar");
+  const oh = await applyOwnOverhead(tx, plan.output.id, a.qty, a.date);
+  const value = total + oh.total;
+  // Nilai 0 (semua bahan berharga 0): hasil masuk dengan harga 0 (BUKAN harga rata-rata) agar nilai stok tetap = GL (tanpa jurnal); harga rata-rata ikut terencerkan
+  const nolNilai = value <= 0;
+  await recordMovement(tx, { type: "HASIL_PRODUKSI", itemId: plan.output.id, qty: a.qty, toLocationId: outLoc, unitCost: nolNilai ? 0 : Math.round(value / a.qty), ref: a.ref, note: nolNilai ? `${a.note} (bahan bernilai Rp 0: hasil masuk Rp 0)` : a.note, date: a.date }, actor);
+  if (nolNilai) await audit(actor, "WORKSHOP_NILAI_NOL", "Item", plan.output.id, { ref: a.ref, qty: a.qty, bahan: plan.lines.map((l) => l.name) }, tx);
+  let journalId: string | null = null;
+  if (value > 0) {
     const j = await postJournal(tx, {
-      date, storeId: await defaultStoreId(tx), description: `${note} (${number})`, source: WORKSHOP_SOURCE, sourceId: number, actor,
+      date: a.date, storeId: await defaultStoreId(tx), description: a.journal.description, source: a.journal.source, sourceId: a.journal.sourceId, actor,
       lines: [
         { accountCode: INVENTORY_COA[plan.output.type], debit: value },
         ...[...used].map(([t, v]) => ({ accountCode: INVENTORY_COA[t], credit: v })),
         ...overheadCreditLines(oh),
       ],
     });
-    await audit(actor, kind === "RAS" ? "RAKIT_ULANG" : "PRODUKSI_WORKSHOP", "Item", plan.output.id, { number, qty: input.qty, bahan: total, overhead: oh.total, journalId: j.id }, tx);
-    return { number, ref, kind, value, bahan: total, overhead: oh.total, unitCost: Math.round(value / input.qty), plan };
+    journalId = j.id;
+  }
+  return { value, bahan: total, overhead: oh.total, unitCost: a.qty > 0 ? Math.round(value / a.qty) : 0, plan, journalId, nolNilai };
+}
+
+export async function recordWorkshop(input: WorkshopInput, actor: Actor) {
+  const date = input.date ?? new Date();
+  return prisma.$transaction(async (tx) => {
+    const plan0 = await workshopPlan(tx, input.outputItemId, input.qty);
+    const kind = input.kind ?? "WSP";
+    const number = await nextNumber(tx, kind, date);
+    const ref = `${kind}:${number}`;
+    const note = `${kind === "RAS" ? "Rakit ulang" : "Produksi workshop"} ${plan0.output.name} × ${input.qty}${input.note ? ` · ${input.note}` : ""}`;
+    const r = await postWorkshopTx(tx, { outputItemId: input.outputItemId, qty: input.qty, date, ref, note, actual: input.actual, extra: input.extra, journal: { source: WORKSHOP_SOURCE, sourceId: number, description: `${note} (${number})` } }, actor);
+    await audit(actor, kind === "RAS" ? "RAKIT_ULANG" : "PRODUKSI_WORKSHOP", "Item", r.plan.output.id, { number, qty: input.qty, bahan: r.bahan, overhead: r.overhead, journalId: r.journalId }, tx);
+    return { number, ref, kind, value: r.value, bahan: r.bahan, overhead: r.overhead, unitCost: r.unitCost, plan: r.plan };
   }, { timeout: 30000 });
 }
 

@@ -32,6 +32,8 @@ export type CountSection = {
   unit?: string;
   /** Isian lama yang diganti bagian katalog `replacedBy`: hanya tampil di laporan lama yang terisi, atau bila katalog belum ada */
   replacedBy?: string;
+  /** Bagian opsional: tampil di form, tetapi baris laporan/JPG hanya muncul bila ada angka yang diisi (mis. Assembling workshop) */
+  optional?: boolean;
 };
 /**
  * Isian mengikuti katalog produk induk di ERP (Produk & HPP → Produk Induk), tabel baris × kolom (kolom = Series).
@@ -120,9 +122,13 @@ export const TEMPLATES: Record<ReportTemplate, TemplateDef> = {
   ASSEMBLING: {
     label: "Assembling",
     heading: "",
-    sections: [{ kind: "grid", key: "jadi", title: "Produk jadi per orang (format lama)", rows: "people", cols: VARIANTS, totalLabel: "Total produk jadi", colTotals: true, legacy: true }],
-    summary: [{ label: "Total produk jadi", sections: ["jadi"], ifFilled: true }],
-    target: { label: "produk jadi", sections: ["jadi"], unit: "pcs" },
+    sections: [
+      // Produksi sendiri di workshop (karyawan bergaji tetap, BUKAN borongan): bahan resep keluar, Single Pack per karakter masuk. Jangan isi hasil borongan (BMR/Mastrip): itu dari setoran.
+      { kind: "count", key: "ws", title: "Assembling workshop (produksi sendiri, bukan borongan)", fields: ["Cowok", "Cewek", "Transportasi", "Hewan"].map((v) => ({ key: v.toLowerCase(), label: v, formLabel: `Single Pack ${v}` })), totalLabel: "Total Single Pack workshop", unit: "pcs", optional: true },
+      { kind: "grid", key: "jadi", title: "Produk jadi per orang (format lama)", rows: "people", cols: VARIANTS, totalLabel: "Total produk jadi", colTotals: true, legacy: true },
+    ],
+    summary: [{ label: "Total Single Pack workshop", sections: ["ws"], ifFilled: true }, { label: "Total produk jadi", sections: ["jadi"], ifFilled: true }],
+    target: { label: "produk jadi", sections: ["ws", "jadi"], unit: "pcs" },
   },
 };
 
@@ -286,7 +292,7 @@ export function workBlocks(template: ReportTemplate, work: WorkData): WorkBlock[
       line(`${s.totalLabel.toUpperCase()}: ${fmt(sectionTotal(t, work, s.key))} pcs`);
       continue;
     }
-    if (s.kind === "count" && s.replacedBy && !sectionFilled(t, work, s.key)) continue;
+    if (s.kind === "count" && (s.replacedBy || s.optional) && !sectionFilled(t, work, s.key)) continue;
     const vals = sectionFieldValues(t, work, s);
     // Katalog SKU (dan patung turunannya) dikelompokkan per Tipe+Paket agar tidak menjadi satu baris panjang
     const fromCatalog = s.kind === "catalog" || (s.kind === "derived" && vals.some((v) => v.label.includes(" · ")));
@@ -575,6 +581,11 @@ export function plannedFlow(template: ReportTemplate, work: WorkData): FlowStep[
     const s = t.sections.find((x) => x.key === key);
     return s && s.kind === "grid" ? colTotals(gridRows(work, s), s.cols.length) : [];
   };
+  if (template === "ASSEMBLING") {
+    // Assembling workshop: Single Pack per karakter MASUK; bahan resep keluar dihitung saat posting (resep barang, lihat postShiftWork). Setoran borongan tidak diposting di sini.
+    const ws = countValues(work, "ws");
+    for (const vv of VARIANTS) add("jadi", vv, n(ws[vv.toLowerCase()]), "in");
+  }
   if (template === "PRODUKSI" || template === "CETAK") {
     // Cetak → + patung cetak (basah); panen oven: patung cetak (bagus + reject) keluar, patung kering masuk
     grid("cetakSeries").forEach((q, i) => add("basah", VARIANTS[i], q, "in"));
