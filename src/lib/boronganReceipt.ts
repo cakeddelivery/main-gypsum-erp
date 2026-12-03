@@ -21,9 +21,27 @@ type Actor = { id: string; name: string };
  * laporan shift tidak memposting setoran, jadi stok tidak dobel.
  */
 
-/** Barang hasil tugas borongan divisi (keluaran tugas aktif yang divisi pencatatnya = divisi ini) */
+/** Divisi Packing aktif: penerima hasil tugas Assembling (Single Pack per karakter) */
+export async function packingDivisionId(db: Tx | typeof prisma = prisma) {
+  return (await db.division.findFirst({ where: { reportTemplate: "PACKING", active: true }, orderBy: { code: "asc" }, select: { id: true } }))?.id ?? null;
+}
+
+/**
+ * DIVISI PENERIMA hasil tugas: hasil Assembling (Single Pack) diterima divisi PACKING; Cat Plastik oleh divisi Assembling; Cat Giftbox oleh divisi Giftbox
+ * (= divisi tugasnya). Sama dengan aturan terima setoran per pengambilan (canReceive).
+ */
+export const receiverOf = (t: { name: string; divisionId: string | null }, packingId: string | null) => (/^assembling\b/i.test(t.name.trim()) && packingId ? packingId : t.divisionId);
+
+/** Divisi yang menerima hasil borongan (punya barang hasil untuk diterima) */
+export async function receivingDivisionIds(db: Tx | typeof prisma = prisma) {
+  const [tasks, packingId] = await Promise.all([db.pieceTask.findMany({ where: { active: true, outputItemId: { not: null } }, select: { name: true, divisionId: true } }), packingDivisionId(db)]);
+  return [...new Set(tasks.map((t) => receiverOf(t, packingId)).filter((x): x is string => !!x))];
+}
+
+/** Barang hasil tugas borongan yang DITERIMA divisi ini (keluaran tugas aktif; penerima = receiverOf: Assembling → Packing, lainnya divisi tugasnya) */
 export async function receiptItems(divisionId: string, db: Tx | typeof prisma = prisma) {
-  const tasks = await db.pieceTask.findMany({ where: { divisionId, active: true, outputItemId: { not: null } }, include: { outputItem: true }, orderBy: { name: "asc" } });
+  const packingId = await packingDivisionId(db);
+  const tasks = (await db.pieceTask.findMany({ where: { active: true, outputItemId: { not: null } }, include: { outputItem: true }, orderBy: { name: "asc" } })).filter((t) => receiverOf(t, packingId) === divisionId);
   const seen = new Map<string, { id: string; name: string; unit: string; type: string; taskIds: string[] }>();
   for (const t of tasks) {
     const it = t.outputItem!;
@@ -153,7 +171,7 @@ export async function receiptDiff(divisionId: string, from: Date, to: Date): Pro
   if (!items.length) return [];
   const [results, lines, points] = await Promise.all([
     prisma.boronganResult.groupBy({ by: ["taskId", "pointId"], where: { taskId: { in: items.flatMap((i) => i.taskIds) }, date: { gte: from, lte: to } }, _sum: { qty: true, reject: true } }),
-    prisma.boronganReceiptLine.groupBy({ by: ["itemId", "pointId"], where: { itemId: { in: items.map((i) => i.id) }, receipt: { divisionId, cancelledAt: null, date: { gte: from, lte: to } } }, _sum: { qty: true, reject: true } }),
+    prisma.boronganReceiptLine.groupBy({ by: ["itemId", "pointId"], where: { itemId: { in: items.map((i) => i.id) }, receipt: { cancelledAt: null, date: { gte: from, lte: to } } }, _sum: { qty: true, reject: true } }),
     prisma.boronganPoint.findMany({ orderBy: { code: "asc" } }),
   ]);
   const rows: DiffRow[] = [];
