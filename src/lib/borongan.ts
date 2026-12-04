@@ -3,7 +3,8 @@ import { prisma } from "./db";
 import { audit } from "./audit";
 import { COA, assertPeriodOpen, postJournal, reverseJournal } from "./accounting";
 import { nextNumber } from "./numbering";
-import { INVENTORY_COA, StockError, locationSettings, qtyAt, recordMovement, reverseMovementsByRef } from "./stock";
+import { INVENTORY_COA, StockError, locationSettings, qtyAt, reverseMovementsByRef } from "./stock";
+import { modeSederhana, recordMovementSederhana as recordMovement } from "./modeSederhana";
 import { bomStockQty } from "./unitcost";
 import { pointConfig } from "./boronganSetup";
 import { applyOwnOverhead, overheadCreditLines } from "./overheadFullCost";
@@ -431,7 +432,7 @@ export async function postResultTx(tx: Tx, p: PostResult, actor: Actor) {
     ...(wageGaji > 0 ? [{ accountCode: COA.BEBAN_GAJI_PRODUKSI, credit: wageGaji, memo: "Upah borongan dikapitalisasi ke persediaan" }] : []),
     ...(wageTransport > 0 ? [{ accountCode: COA.BEBAN_TRANSPORT, credit: wageTransport, memo: "Jatah driver dikapitalisasi ke persediaan" }] : []),
   ];
-  if (lines.length) {
+  if (lines.length && !(await modeSederhana(tx))) {
     await postJournal(tx, { date: when, storeId: await defaultStore(tx), description: `Borongan ${point.name}: ${task.name} × ${qty}${reject ? ` + reject ${reject}` : ""} (${worker.name})`, source: "BORONGAN", sourceId: r.id, actor, lines });
   }
   await audit(actor, "HASIL_BORONGAN", "BoronganResult", r.id, { number, point: point.code, worker: worker.name, task: task.code, qty, reject, pickupId: p.pickupId ?? undefined, ditahan: p.held || undefined }, tx);

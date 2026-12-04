@@ -43,7 +43,7 @@ export async function applyDivisionSetup(db: PrismaClient, opts: { replaceOld?: 
   if (opts.replaceOld && !(await db.setting.findUnique({ where: { key: REPLACED_FLAG } }))) {
     const old = await db.item.findMany({
       where: { type: "BAHAN_BAKU", divisionId: null },
-      include: { _count: { select: { movements: true, bomLines: true, requests: true, purchaseLines: true, usedInRecipes: true, recipe: true, pieceInputs: true, pieceOutputs: true, handoverLines: true } } },
+      include: { _count: { select: { movements: true, bomLines: true, requests: true, purchaseLines: true, usedInRecipes: true, recipe: true, pieceInputs: true, pieceOutputs: true, handoverLines: true, recipeLabor: true, recipeOverhead: true, saleLines: true, shiftReceipts: true, boronganReceiptLines: true, returnLines: true, returnPieces: true, complaintPieces: true, complaintLines: true, skuMaps: true } } },
     });
     for (const it of old) {
       const used = Object.values(it._count).some((n) => n > 0);

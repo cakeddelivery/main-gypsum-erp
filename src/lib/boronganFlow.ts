@@ -2,7 +2,8 @@ import { Prisma, type PickupStatus, type ShipmentMode } from "@prisma/client";
 import { prisma } from "./db";
 import { audit } from "./audit";
 import { addDays, dateOnly, dateStr, todayStr } from "./time";
-import { qtyAt, recordMovement, reverseMovementsByRef } from "./stock";
+import { qtyAt, reverseMovementsByRef } from "./stock";
+import { modeSederhana, recordMovementSederhana as recordMovement } from "./modeSederhana";
 import { COA, reverseJournal, reversalDate } from "./accounting";
 import { bomStockQty } from "./unitcost";
 import { BoronganError, canTask, coordinatorCovers, coordinatorFor, coordinatorPointSelect, coordinatorsAt, postResultTx, unpostResultTx, warehouseFor, type Scope } from "./borongan";
@@ -1099,6 +1100,8 @@ async function postPickupResults(tx: Tx, pickupId: string, held: boolean, actor:
  */
 export async function syncPickupOutput(tx: Tx, pickupId: string, counted: Map<string, number>, actor: Actor, fallbackPointId?: string) {
   const capped: { item: string; titik: string; diminta: number; dipindah: number }[] = [];
+  // Mode sederhana: setoran diterima hanya sebagai catatan (hitungan tersimpan di penerimaan), tanpa memindahkan stok titik → gudang
+  if (await modeSederhana(tx)) return capped;
   const p = await tx.boronganPickup.findUniqueOrThrow({ where: { id: pickupId }, include: { lines: true } });
   const ref = `AMB:${p.number}`;
   // Penerimaan "hasil diisi saat penerimaan" bisa mendahului laporan koordinator (belum ada baris): hasil dipindah dari titik tunggal kiriman

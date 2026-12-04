@@ -5,6 +5,7 @@ import { dateOnly, fmtDay, todayStr } from "./time";
 import { locationSettings, qtyAt, recordMovement } from "./stock";
 import { needsOrder, shiftEndAt, type StockCountRow } from "./shiftReport";
 import { pendingReceipts, receiptsUntil } from "./shiftReceipt";
+import { modeSederhana } from "./modeSederhana";
 
 type Actor = { id: string; name: string };
 
@@ -25,6 +26,8 @@ export type StockApplyResult = { adjusted: number; skipped?: string };
  * di revisi (daftar barang masuk yang sudah dihitung disimpan di snapshot `rcpt`).
  */
 export async function applyShiftStockCount(reportId: string, actor: Actor, now: Date = new Date()): Promise<StockApplyResult> {
+  // Mode sederhana: hitungan stok akhir hanya tersimpan di laporan (dasar Stok Gudang sederhana), tidak menyesuaikan stok / jurnal
+  if (await modeSederhana()) return { adjusted: 0, skipped: "mode sederhana" };
   const report = await prisma.shiftReport.findUniqueOrThrow({ where: { id: reportId }, include: { shift: true } });
   const rows = (report.stockCount as StockCountRow[] | null) ?? [];
   const { raw } = await locationSettings(prisma);
