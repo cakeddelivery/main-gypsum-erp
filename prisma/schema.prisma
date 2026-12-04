@@ -3334,3 +3334,199 @@ model DuplicateDismissal {
 
   @@unique([kind, keyA, keyB])
 }
+
+// ===== Buku Kas & Bank sederhana (mode sederhana): BUKAN jurnal akuntansi; rekening & kategori dikelola Owner lewat UI =====
+
+/// Rekening (bank / e-wallet) buku kas sederhana; nama & keterangan diisi Owner (tidak ada rekening bawaan di kode)
+model KasRekening {
+  id             String       @id @default(cuid())
+  name           String
+  /// BANK | EWALLET (bebas, hanya label)
+  kind           String       @default("BANK")
+  /// Keterangan bebas (mis. 4 digit akhir); opsional
+  note           String?
+  active         Boolean      @default(true)
+  sortOrder      Int          @default(0)
+  /// Saldo awal pada tanggal mulai buku (setting kas_mulai)
+  openingBalance BigInt       @default(0)
+  openingSetAt   DateTime?
+  openingSetBy   String?
+  createdAt      DateTime     @default(now())
+  entries        KasCatatan[]
+  checks         KasCocok[]
+}
+
+model KasKategori {
+  id        String       @id @default(cuid())
+  name      String
+  /// MASUK | KELUAR
+  direction String
+  active    Boolean      @default(true)
+  sortOrder Int          @default(0)
+  createdAt DateTime     @default(now())
+  entries   KasCatatan[]
+}
+
+/// Catatan kas masuk / keluar (satu baris per rekening); transfer antar rekening = dua baris ber-transferId sama. Hapus = soft delete (deletedAt) + audit.
+model KasCatatan {
+  id           String       @id @default(cuid())
+  number       String       @unique
+  date         DateTime
+  rekeningId   String
+  rekening     KasRekening  @relation(fields: [rekeningId], references: [id])
+  /// MASUK | KELUAR
+  direction    String
+  kategoriId   String?
+  kategori     KasKategori? @relation(fields: [kategoriId], references: [id])
+  amount       BigInt
+  note         String?
+  photoPath    String?
+  photoMime    String?
+  transferId   String?
+  /// Sumber otomatis (mis. HUTANG_BAYAR, BORONGAN_FEE, MARKETPLACE_DANA) + id dokumennya
+  refType      String?
+  refId        String?
+  createdBy    String
+  createdAt    DateTime     @default(now())
+  updatedBy    String?
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+  deletedBy    String?
+  deleteReason String?
+
+  @@index([rekeningId, date])
+  @@index([date])
+  @@index([transferId])
+  @@index([refType, refId])
+}
+
+/// Riwayat "cocokkan saldo": saldo sistem vs saldo di aplikasi bank
+model KasCocok {
+  id          String      @id @default(cuid())
+  rekeningId  String
+  rekening    KasRekening @relation(fields: [rekeningId], references: [id])
+  tanggal     DateTime
+  saldoSistem BigInt
+  saldoReal   BigInt
+  selisih     BigInt
+  note        String?
+  createdBy   String
+  createdAt   DateTime    @default(now())
+
+  @@index([rekeningId, createdAt])
+}
+
+// ===== Buku Hutang sederhana (mode sederhana): daftar pihak + saldo awal per tanggal mulai hutang; BUKAN jurnal akuntansi =====
+
+model HutangPihak {
+  id             String          @id @default(cuid())
+  name           String
+  /// SUPPLIER | MODAL | LAIN (label)
+  kind           String          @default("SUPPLIER")
+  note           String?
+  active         Boolean         @default(true)
+  sortOrder      Int             @default(0)
+  /// Saldo awal pada tanggal mulai buku hutang (setting hutang_mulai)
+  openingBalance BigInt          @default(0)
+  openingSetAt   DateTime?
+  openingSetBy   String?
+  createdAt      DateTime        @default(now())
+  entries        HutangCatatan[]
+}
+
+/// Tambah hutang (TAMBAH) atau pembayaran (BAYAR). Pembayaran / uang diterima bisa tertaut ke catatan Kas & Bank (kasId). Hapus = soft delete + audit.
+model HutangCatatan {
+  id           String      @id @default(cuid())
+  number       String      @unique
+  date         DateTime
+  pihakId      String
+  pihak        HutangPihak @relation(fields: [pihakId], references: [id])
+  /// TAMBAH | BAYAR
+  type         String
+  amount       BigInt
+  note         String?
+  dueDate      DateTime?
+  /// Cicilan (opsional, teks bebas, mis. "3 x Rp …")
+  installment  String?
+  kasId        String?
+  createdBy    String
+  createdAt    DateTime    @default(now())
+  updatedBy    String?
+  updatedAt    DateTime    @updatedAt
+  deletedAt    DateTime?
+  deletedBy    String?
+  deleteReason String?
+
+  @@index([pihakId, date])
+  @@index([date])
+  @@index([kasId])
+}
+
+/// Borongan sederhana (mode sederhana): hasil kerja per pekerja → hak upah. Tanpa stok & jurnal. Tarif disalin saat dicatat (snapshot).
+model BoronganUpah {
+  id              String    @id @default(cuid())
+  number          String    @unique
+  date            DateTime  @db.Date
+  workerId        String
+  coordinatorId   String?
+  driverId        String?
+  taskId          String?
+  /// Nama barang / pekerjaan (teks bebas bila tidak memakai tugas master)
+  itemName        String
+  qty             Int
+  workerRate      BigInt
+  coordinatorRate BigInt
+  driverRate      BigInt
+  note            String?
+  createdBy       String
+  createdAt       DateTime  @default(now())
+  updatedBy       String?
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+  deletedBy       String?
+  deleteReason    String?
+
+  @@index([date])
+  @@index([workerId, date])
+}
+
+/// Pembayaran upah / fee borongan sederhana ke satu orang (koordinator membawa upah pekerjanya). Otomatis membuat catatan keluar di Kas & Bank.
+model BoronganBayar {
+  id           String    @id @default(cuid())
+  number       String    @unique
+  date         DateTime  @db.Date
+  payeeId      String
+  amount       BigInt
+  note         String?
+  kasId        String?
+  createdBy    String
+  createdAt    DateTime  @default(now())
+  updatedBy    String?
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+  deletedBy    String?
+  deleteReason String?
+
+  @@index([payeeId, date])
+}
+
+/// Tautan penarikan marketplace (dari file impor) ke catatan masuk di Kas & Bank (mode sederhana). Hanya penanda; tidak mengubah data impor maupun kas.
+model MarketplaceWdKas {
+  id           String   @id @default(cuid())
+  withdrawalId String   @unique
+  kasId        String   @unique
+  /// AUTO (nominal sama & tanggal berdekatan) / MANUAL
+  via          String
+  createdBy    String
+  createdAt    DateTime @default(now())
+}
+
+/// Nilai stok akhir bulan (potret nilai Stok Gudang sederhana) untuk menghitung laba sederhana = masuk − keluar ± perubahan nilai stok.
+model StokNilaiBulan {
+  id      String   @id @default(cuid())
+  /// "YYYY-MM"
+  bulan   String   @unique
+  nilai   BigInt
+  savedBy String
+  savedAt DateTime @default(now())
+}

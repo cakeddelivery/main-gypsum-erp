@@ -10,15 +10,21 @@ export const NAV: NavItem[] = [
   { href: "/laporan", label: "Laporan Shift", icon: "report", perms: ["report.view"] },
   { href: "/absensi", label: "Absensi", icon: "clock", perms: ["attendance.view", "attendance.self"] },
   { href: "/stok", label: "Stok & Persediaan", icon: "box", perms: ["stock.view", "stock.request"] },
+  { href: "/stok/sederhana", label: "Stok Gudang", icon: "box", perms: ["stock.view"] },
   { href: "/produk", label: "Produk & HPP", icon: "tag", perms: ["product.view"] },
   { href: "/penjualan", label: "Penjualan", icon: "cart", perms: ["sales.view"] },
   { href: "/retur", label: "Retur & Komplain", icon: "retur", perms: ["retur.manage", "refund.request", "refund.approve", "refund.pay"] },
   { href: "/supplier", label: "Supplier", icon: "truck", perms: ["partner.view"] },
   { href: "/pelanggan", label: "Pelanggan", icon: "user", perms: ["partner.view"] },
   { href: "/borongan", label: "Borongan", icon: "users", perms: ["borongan.view"] },
+  { href: "/borongan/sederhana", label: "Upah Borongan", icon: "wallet", perms: ["kas.view"] },
   { href: "/karyawan", label: "Karyawan", icon: "users", perms: ["employee.view"] },
   { href: "/kontrak", label: "Kontrak kerja", icon: "book", perms: ["hrd.manage", "payroll.self"] },
   { href: "/gaji", label: "Penggajian", icon: "wallet", perms: ["payroll.view", "payroll.self"] },
+  { href: "/kas", label: "Kas & Bank", icon: "wallet", perms: ["kas.view"] },
+  { href: "/ringkasan", label: "Ringkasan Bulanan", icon: "chart", perms: ["ringkasan.view"] },
+  { href: "/laporan/marketplace-dana", label: "Dana Marketplace", icon: "wallet", perms: ["kas.view"] },
+  { href: "/hutang", label: "Hutang", icon: "book", perms: ["kas.view"] },
   { href: "/finance", label: "Transaksi", icon: "inbox", perms: ["finance.view"] },
   { href: "/akuntansi", label: "Akuntansi", icon: "book", perms: ["accounting.view"] },
   { href: "/pengaturan", label: "Pengaturan", icon: "cog", perms: ["settings.manage", "users.manage", "telegram.manage", "audit.view"] },
@@ -27,7 +33,7 @@ export const NAV: NavItem[] = [
 /** Label pendek untuk navigasi bawah (mobile) */
 const SHORT_LABEL: Record<string, string> = {
   "/": "Beranda", "/analitik": "Analitik", "/laporan": "Laporan", "/absensi": "Absen", "/stok": "Stok", "/produk": "Produk",
-  "/finance": "Transaksi", "/akuntansi": "Akuntansi", "/gaji": "Gaji", "/karyawan": "Karyawan", "/pengaturan": "Setelan", "/borongan": "Borongan", "/penjualan": "Jual", "/retur": "Retur",
+  "/finance": "Transaksi", "/kas": "Kas", "/hutang": "Hutang", "/akuntansi": "Akuntansi", "/gaji": "Gaji", "/karyawan": "Karyawan", "/pengaturan": "Setelan", "/borongan": "Borongan", "/penjualan": "Jual", "/retur": "Retur",
 };
 
 /** 5 menu prioritas per role untuk navigasi bawah di layar HP (urut kiri → kanan) */

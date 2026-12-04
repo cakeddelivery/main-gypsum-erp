@@ -56,6 +56,7 @@
     "koreksi:single-pack-opname": "tsx scripts/koreksi-single-pack-opname.ts",
     "koreksi:hpp-paket-dobel": "tsx scripts/koreksi-hpp-paket-dobel.ts",
     "koreksi:hpp-single-pack": "tsx scripts/koreksi-hpp-single-pack.ts",
+    "impor:hutang-sederhana": "tsx scripts/impor-hutang-sederhana.ts",
     "koreksi:utang-awal": "tsx scripts/koreksi-utang-awal.ts",
     "cek:saldo-utang": "tsx scripts/cek-saldo-utang.ts",
     "koreksi:saldo-utang": "tsx scripts/koreksi-saldo-utang.ts",
