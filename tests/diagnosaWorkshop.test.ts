@@ -31,6 +31,17 @@ describe("diagnosa:workshop-resep", () => {
       const k = d.komponen.find((x) => x.sku === cat.sku)!;
       expect(k).toMatchObject({ perUnitStok: 0.005, stok: 2, avgCost: 0 });
       expect(k.catatan.join(" ")).toMatch(/harga rata-rata 0/);
+
+      // Komponen berstok MINUS + komponen NONAKTIF: maksimum dibuat 0 (bukan angka minus), vonis menyebut keduanya
+      const bg = await tx.item.create({ data: { sku: `BP-W${tag}`, name: `Background W ${tag}`, type: "BAHAN_BAKU", unit: "pcs", avgCost: 100n } });
+      await tx.stockMovement.create({ data: { type: "KONSUMSI_PRODUKSI", itemId: bg.id, fromLocationId: raw!, qty: 1400, createdBy: "t", ref: `X:${tag}`, date: new Date() } });
+      const stiker = await tx.item.create({ data: { sku: `BB-S${tag}`, name: `Stiker W ${tag}`, type: "BAHAN_BAKU", unit: "pcs", avgCost: 50n, active: false } });
+      await tx.itemRecipeLine.create({ data: { itemId: sp.id, componentId: bg.id, qty: 1, useUnit: "pcs" } });
+      await tx.itemRecipeLine.create({ data: { itemId: sp.id, componentId: stiker.id, qty: 1, useUnit: "pcs" } });
+      d = (await diagnosaWorkshopResep(tx, { skus: [sp.sku] }))[0];
+      expect(d.maksProduksi).toBe(0);
+      expect(d.vonis.join("\n")).toMatch(/Komponen NONAKTIF dalam resep: .*BB-S/);
+      expect(d.vonis.join("\n")).toMatch(/berstok MINUS .*BP-W/);
     });
   });
 });
