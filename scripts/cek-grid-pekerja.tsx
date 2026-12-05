@@ -25,6 +25,8 @@ const view = {
   cells: [{ pointId: "p1", workerId: "w1", worker: "Icuk", taskId: "t0", dibagi: 300, diambil: 0, good: 0, reject: 0, reported: false, done: false }],
   pickups: [], resultAtReceipt: true, crosscheck: tasks.map((t) => ({ pointId: "p1", taskId: t.id, reported: 0, received: null })),
 } as unknown as ShipmentView;
+const cellsAmbil = ["w1", "w2"].flatMap((w, wi) => tasks.map((t) => ({ pointId: "p1", workerId: w, worker: wi ? "Sunny Maharani Putri" : "Icuk", taskId: t.id, dibagi: 300, diambil: 100, good: 0, reject: 5, reported: true, done: false })));
+const viewAmbil = { ...view, resultAtReceipt: false, cells: cellsAmbil } as unknown as ShipmentView;
 const workers = [
   { id: "w1", name: "Icuk", pointId: "p1", taskIds: [] },
   { id: "w2", name: "Sunny Maharani Putri Wijayanti", pointId: "p1", taskIds: [] },
@@ -34,9 +36,13 @@ const workers = [
 ];
 
 (async () => {
-  const { BagiForm, LaporForm, TerimaJenisForm, UbahJumlahForm, UbahKirimanForm } = await import("../src/app/(app)/borongan/KirimanForms");
+  const { KirimForm, AmbilForm, BagiForm, LaporForm, TerimaJenisForm, UbahJumlahForm, UbahKirimanForm } = await import("../src/app/(app)/borongan/KirimanForms");
   const pages: [string, string][] = [
     ["Pembagian", renderToStaticMarkup(<BagiForm view={view} workers={workers} />)],
+    ["Pembagian (kiriman biasa)", renderToStaticMarkup(<BagiForm view={viewAmbil} workers={workers} />)],
+    ["Ambil setoran", renderToStaticMarkup(<AmbilForm view={viewAmbil} />)],
+    ["Kirim Cat (bahan saja)", renderToStaticMarkup(<KirimForm today="2026-12-05" drivers={[{ id: "d1", name: "Edy" }]} groups={[{ key: "g", name: "Cat Plastik", tasks: tasks.map((t) => ({ id: t.id, short: t.short, bom: [], resultAtReceipt: true })), points: [{ id: "p1", name: "BMR", viaDriver: true }], support: [{ id: "i1", name: "Cat Putih", unit: "kg", stock: 40 }] }]} />)],
+    ["Kirim bahan (jumlah per jenis)", renderToStaticMarkup(<KirimForm today="2026-12-05" drivers={[{ id: "d1", name: "Edy" }]} groups={[{ key: "g", name: "Cat Giftbox", tasks: tasks.map((t) => ({ id: t.id, short: t.short, bom: [{ itemId: "i1", name: "Cat Putih", unit: "kg", per: 0.01 }] })), points: [{ id: "p1", name: "BMR", viaDriver: true }, { id: "p2", name: "MASTRIP", viaDriver: true }], support: [{ id: "i2", name: "Kuas", unit: "pcs", stock: 12 }] }]} />)],
     ["Lapor hasil", renderToStaticMarkup(<LaporForm view={view} pointId="p1" workers={workers} />)],
     ["Terima per warna", renderToStaticMarkup(<TerimaJenisForm view={view} pointId="p1" />)],
     ["Ubah jumlah kiriman", renderToStaticMarkup(<UbahJumlahForm view={view} />)],
