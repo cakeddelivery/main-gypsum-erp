@@ -22,8 +22,8 @@ describe("Form kiriman borongan: grid pekerja rapi", () => {
   it("Pembagian: judul kolom jenis sekali per titik, tiap pekerja satu baris, kolom seragam", () => {
     expect(count(html, /<table[^>]*table-fixed/g)).toBe(3); // 2 titik + ringkasan
     for (const v of V) expect(count(html, new RegExp(`<th[^>]*>${v}</th>`, "g"))).toBeGreaterThanOrEqual(2); // header per titik
-    expect(count(html, /<th[^>]*>Pekerja<\/th>/g)).toBe(2);
-    expect(count(html, /width:60px/g)).toBeGreaterThanOrEqual(8); // kolom jenis 60px (4 × 2 titik)
+    expect(count(html, /<th[^>]*>Pekerja<\/th>/g)).toBe(0); // nama pekerja = baris penuh di atas isian, tidak ada kolom nama sempit
+    expect(count(html, /min-width:216px/g)).toBe(2); // 4 jenis × 54px per titik, kolom jenis sama lebar
     expect(count(html, /name="a:p1:w1:t\d"/g)).toBe(4); // Icuk: 4 isian
     expect(html).toContain('title="Icuk"'); // tooltip nama
   });
@@ -37,13 +37,13 @@ describe("Form kiriman borongan: grid pekerja rapi", () => {
     expect(html).toMatch(/<th[^>]*text-right[^>]*>Sisa<\/th>/);
     expect(count(html, /<td[^>]*py-0\.5 text-right/g)).toBeGreaterThanOrEqual(12); // 4 jenis × 3 angka
   });
-  it("Lapor hasil & Terima per warna memakai tabel kolom 60px yang sama", () => {
+  it("Lapor hasil & Terima per warna memakai tabel kolom jenis sama lebar yang sama", () => {
     const lapor = renderToStaticMarkup(createElement(LaporForm, { view, pointId: "p1", workers }));
     expect(lapor).toMatch(/Rika[\s\S]{0,200}tidak menerima tugas ini/);
-    expect(count(lapor, /width:60px/g)).toBeGreaterThanOrEqual(4);
+    expect(count(lapor, /min-width:(216|274)px/g)).toBeGreaterThanOrEqual(1);
     const terima = renderToStaticMarkup(createElement(TerimaJenisForm, { view, pointId: "p1" }));
     expect(count(terima, /name="c:t\d"/g)).toBe(4);
-    expect(count(terima, /width:60px/g)).toBe(4);
+    expect(count(terima, /min-width:216px|min-width:274px/g)).toBeGreaterThanOrEqual(1);
   });
   it("Ubah jumlah kiriman: tabel Jenis | Sekarang | Baru | Min. + alasan wajib; BagiForm memberi petunjuk bila sisa ≠ 0 (Owner/Supervisor)", () => {
     const ubah = renderToStaticMarkup(createElement(UbahJumlahForm, { view }));
