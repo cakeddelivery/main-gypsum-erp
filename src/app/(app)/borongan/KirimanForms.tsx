@@ -17,7 +17,7 @@ const toInt = (s: string | undefined) => {
 type Task = ShipmentView["tasks"][number];
 
 function NumIn({ name, value, onChange, label }: { name: string; value: string; onChange: (v: string) => void; label: string }) {
-  return <input name={name} aria-label={label} inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ""))} placeholder="0" className="input h-8 w-14 px-1 text-center text-sm font-semibold tabular-nums" />;
+  return <input name={name} aria-label={label} inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ""))} placeholder="0" className="input mx-auto block h-8 w-full min-w-0 max-w-12 px-1 text-center text-sm font-semibold tabular-nums" />;
 }
 
 /**
@@ -25,28 +25,29 @@ function NumIn({ name, value, onChange, label }: { name: string; value: string; 
  * tabular-nums), nama di kolom kiri (maks. 2 baris, tooltip nama lengkap). Muat di HP 390px tanpa gulir samping (≤ 4 jenis);
  * lebih banyak jenis menggulir di dalam kartu. Pekerja yang tidak menerima jenis kiriman ini diberi keterangan, bukan baris kosong.
  */
-export function WorkerGrid({ tasks, rows, head = "Pekerja" }: { tasks: Task[]; head?: string; rows: { key: string; name: string; sub?: React.ReactNode; cells: (React.ReactNode | null)[] | null }[] }) {
+export function WorkerGrid({ tasks, rows }: { tasks: Task[]; head?: string; rows: { key: string; name: string; sub?: React.ReactNode; cells: (React.ReactNode | null)[] | null }[] }) {
+  // Nama pekerja satu baris penuh DI ATAS isiannya (tidak pernah patah per huruf di layar sempit); kolom jenis sama lebar dan sejajar dengan judulnya
   return (
     <div className="overflow-x-auto" data-grid="pekerja">
-      <table className="w-full table-fixed border-collapse text-sm tabular-nums">
-        <colgroup><col />{tasks.map((t) => <col key={t.id} style={{ width: 60 }} />)}</colgroup>
+      <table className="w-full table-fixed border-collapse text-sm tabular-nums" style={{ minWidth: tasks.length * 54 }}>
         <thead>
           <tr className="text-xs text-slate-500">
-            <th className="px-1 pb-1 text-left font-semibold">{head}</th>
-            {tasks.map((t) => <th key={t.id} className="px-0.5 pb-1 text-center font-semibold">{t.short}</th>)}
+            {tasks.map((t) => <th key={t.id} className="px-0 pb-1 text-center text-[11px] font-semibold">{t.short}</th>)}
           </tr>
         </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key} className="border-t border-slate-100">
-              <td className="px-1 py-1.5 align-middle">
-                <div className="line-clamp-2 break-words text-sm font-semibold leading-tight text-slate-800" title={r.name}>{r.name}</div>
+        {rows.map((r) => (
+          <tbody key={r.key} className="border-t border-slate-100">
+            <tr>
+              <td colSpan={Math.max(1, tasks.length)} className="px-1 pb-0.5 pt-1.5 text-left align-middle">
+                <div className="break-words text-sm font-semibold leading-tight text-slate-800" style={{ overflowWrap: "anywhere" }} title={r.name}>{r.name}</div>
                 {r.sub}
               </td>
-              {r.cells ? r.cells.map((c, i) => <td key={tasks[i].id} className="px-0.5 py-1 text-center align-middle">{c ?? <span className="text-slate-300">—</span>}</td>) : <td colSpan={tasks.length} className="px-1 py-1.5 text-xs italic text-slate-500">tidak menerima tugas ini</td>}
             </tr>
-          ))}
-        </tbody>
+            <tr>
+              {r.cells ? r.cells.map((c, i) => <td key={tasks[i].id} className="px-0.5 pb-1.5 text-center align-middle">{c ?? <span className="text-slate-300">—</span>}</td>) : <td colSpan={Math.max(1, tasks.length)} className="px-1 pb-1.5 text-xs italic text-slate-500">tidak menerima tugas ini</td>}
+            </tr>
+          </tbody>
+        ))}
       </table>
     </div>
   );
@@ -57,19 +58,19 @@ export function WorkerCard({ name, sub, tasks, rows, footer }: { name: string; s
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-slate-200 px-3 py-2 text-sm font-bold text-slate-900"><span className="break-words">{name}</span>{sub}</div>
-      <div className="overflow-x-auto pr-1.5" data-grid="pekerja">
-        <table className="w-full table-fixed text-sm tabular-nums">
-          <colgroup><col />{tasks.map((t) => <col key={t.id} style={{ width: 60 }} />)}</colgroup>
+      <div className="overflow-x-auto" data-grid="pekerja">
+        <table className="w-full table-fixed text-sm tabular-nums" style={{ minWidth: 58 + tasks.length * 54 }}>
+          <colgroup><col style={{ width: 58 }} />{tasks.map((t) => <col key={t.id} />)}</colgroup>
           <thead>
             <tr className="bg-slate-50 text-xs text-slate-500">
-              <th className="sticky left-0 bg-slate-50 px-2 py-1.5 text-left font-semibold">Status</th>
-              {tasks.map((t) => <th key={t.id} className="px-0.5 py-1.5 text-center font-semibold">{t.short}</th>)}
+              <th className="sticky left-0 whitespace-nowrap bg-slate-50 px-1.5 py-1.5 text-left font-semibold">Status</th>
+              {tasks.map((t) => <th key={t.id} className="px-0 py-1.5 text-center text-[11px] font-semibold">{t.short}</th>)}
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.label} className={`border-t border-slate-100 ${r.foot ? "bg-slate-50 font-bold" : ""}`}>
-                <td className={`sticky left-0 break-words px-2 py-1.5 text-left font-semibold leading-tight ${r.foot ? "bg-slate-50" : "bg-white"} ${r.muted ? "text-slate-500" : "text-slate-800"}`}>{r.label}</td>
+                <td className={`sticky left-0 whitespace-nowrap px-1.5 py-1.5 text-left text-xs font-semibold leading-tight ${r.foot ? "bg-slate-50" : "bg-white"} ${r.muted ? "text-slate-500" : "text-slate-800"}`}>{r.label}</td>
                 {r.cells.map((c, i) => <td key={tasks[i].id} className={`px-0.5 py-1 text-center ${r.muted ? "text-slate-500" : ""}`}>{c ?? <span className="text-slate-400">—</span>}</td>)}
               </tr>
             ))}
